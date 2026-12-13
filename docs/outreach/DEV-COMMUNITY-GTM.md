@@ -10,6 +10,8 @@
 > - x402 Foundation 2026-07-14 在 Linux Foundation 运作，40 成员
 >   （Visa/Mastercard/Stripe/AWS/Google/Cloudflare/Coinbase）
 > - x402 交易量 $100M+，90% agentic stablecoin 交易在 Base
+> - 口径提示：本仓库独立链上实测 Base 上 EIP-3009 授权支付约 1.4–1.7 万笔/日，
+>   与公开累计口径不同；对外引用须注明来源（docs/research/X402-LANDSCAPE-2026-12.md）
 > - 生态公认缺口：authorization layer（"you still need an authorization
 >   layer (AP2) to prove a human sanctioned the spend" — x402 Foundation
 >   builder 指南）

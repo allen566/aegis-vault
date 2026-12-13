@@ -126,8 +126,10 @@ payments on Base.
 
 **正文**
 
-- *Problem*: Agentic payments are exploding on open rails (x402: $100M+
-  volume, 165M+ txns) but authorization — proving a spend was within
+- *Problem*: Agentic payments are growing on open rails (x402 public
+  reports cite $50M–$136M cumulative volume and 165M+ txns; our own Base
+  measurement finds roughly 15k EIP-3009 settlements/day, see
+  docs/research/X402-LANDSCAPE-2026-12.md) but authorization — proving a spend was within
   policy and producing court/insurer-grade evidence — is closed-source
   or absent. Without an open guardrail layer, every agent platform
   rolls its own half-solution, and the Superchain becomes the chain

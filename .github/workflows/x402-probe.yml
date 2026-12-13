@@ -1,0 +1,38 @@
+name: x402 volume probe
+
+# Scheduled, reproducible measurement of on-chain x402 settlement throughput.
+# Runs every 6 hours; each run appends a JSON sample to the job summary and
+# uploads it as an artifact, which yields a 7-day series with no external service.
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install workspace dependencies
+        run: npm ci --ignore-scripts
+      - name: Probe Base USDC EIP-3009 settlements
+        run: |
+          node scripts/x402-volume-probe.mjs --window=300 --json | tee probe.json
+          {
+            echo '### x402 settlement probe'
+            echo '```json'
+            cat probe.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x402-probe-${{ github.run_id }}
+          path: probe.json
+          retention-days: 30
