@@ -102,6 +102,22 @@ Whether a target accepts a PR depends on having a public repo. `gh search repos`
 | Stratalize | no official repo (only an `api-evangelist` mirror) | issue / contact | same |
 | Langston | no repo in search | issue / contact | same |
 
+## Contact channels for the four targets without an official repo (2026-12-13)
+
+Scanned each site (root, `/docs`, `/.well-known/security.txt`) for `github.com`, `x.com`,
+`discord`, `mailto`, `t.me` links.
+
+| Server | Channel found | Who can execute | Signal about maturity |
+|---|---|---|---|
+| AI Rook | GitHub **user** `Ai-Rook`, 13 repos — `agentic-escrow`（Base USDC 托管、0.5% 手续费、x402-compatible）、`rook-commerce-agent`（发现并支付 x402 端点） | agent 可直接开 issue/PR | 最高：有独立产品与多个 hackathon 项目，escrow 与授权层天然互补 |
+| Stratalize | `security@stratalize.com` + X `@stratalize` | 需人工发邮件 / DM | 较高：自有域名邮箱，且 security 邮箱正是该提案的对口 |
+| LogicNodes | `mailto:denneyconner5@gmail.com` | 需人工发邮件 | 低：个人 Gmail，单人项目 |
+| Langston | 仅 X `@walterj57301130` | 需人工 DM | 低：仅社交账号，单人项目 |
+
+结论：四家里只有 AI Rook 能由 agent 独立完成触达；其余三家需要人工发送，宜准备
+可直接粘贴的邮件/DM 文案，把人工动作压到 1–2 分钟。
+
+
 Rule: ≤2 PRs/week per repo, ≤5/week total, each PR materially different (per
 `docs/outreach/PR-PLAYBOOK.md`). Issue-form outreach follows the same body template minus
 the "Files" section.
