@@ -19,8 +19,8 @@ Messages). `pricing.minAmount` is `0.001` USDC, billed per token.
 node examples/jarvisclaw-guardrail/index.mjs
 ```
 
-Expected: the $0.001 call is `allowed` with a signed snapshot; the $0.10 probe is
-denied by `maxPerTx` ($0.005).
+Expected: the $0.003 call (real 402 challenge quote, `payTo=0xDC59...1506`) is `allowed`
+with a signed snapshot; the $0.10 probe is denied by `maxPerTx` ($0.01).
 
 ## Integration checklist
 

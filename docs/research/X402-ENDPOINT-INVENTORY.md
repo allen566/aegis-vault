@@ -74,3 +74,35 @@ carries `billing` and `paymentInfo` blocks instead.
    produce research output that downstream buyers may need to audit.
 5. **x402agentic.ai** must be re-probed before outreach; the site is alive but the
    manifest path 404s, so its x402 claim is unverified.
+
+## Live 402 challenge probe (2026-12-13)
+
+Direct request to one endpoint per server to confirm the price a real caller actually
+sees. `402` = payment required; body/headers carry the quote.
+
+| Server | Request | Status | Real amount | payTo / destination | Notes |
+|---|---|---|---|---|---|
+| langston.click | `GET /api/search?q=test` | 402 | 0.02 USDC | `LDaZqdnU6vVRxERqsQp7zKL1bTWfbUWxyjA57SxVviV` | `payment_type: solana-usdc-x402` |
+| jarvisclaw.ai | `POST /v1/chat/completions` `{}` | 402 | 3000 units ($0.003) | `0xDC59fa7b64988B846e76eC9849bb68f889071506` | Base (`eip155:8453`), scheme `exact` + `upto` |
+| stratalize.com | `POST /api/x402/fx-rate-benchmark` `{}` | 402 | 20000 units ($0.02) | — | x402 v2 challenge body; price from manifest |
+| logicnodes.io | `GET /premium/snapshot` | 402 | (empty body) | — | price is in manifest ($0.005), not in the 402 body |
+| agents.ai-rook.com | `GET /api/market-pulse` | 200 | — | — | this endpoint is free; paid quotes live on other resources |
+| octodamus.com | `GET /v2/agent-signal` | 404 | — | — | manifest path not exact; re-pick a path from the manifest before the example is wired |
+
+## Outreach route mapping (2026-12-13)
+
+Whether a target accepts a PR depends on having a public repo. `gh search repos` results:
+
+| Server | Public repo found? | Route | First action |
+|---|---|---|---|
+| Octodamus | yes — `Octodamus/octodamus-core`, `Octodamus/octodamus-x402` | PR | open PR against `octodamus-x402` (smallest, most relevant) |
+| JarvisClaw | yes — `api-jarvisclaw/*` integration repos; `RanvirSinghN/JarvisClaw` (dormant) | PR | open PR against the most active `api-jarvisclaw/*` repo |
+| LogicNodes | no official repo in search | issue / contact | post the example as an issue + code snippet, ask where it belongs |
+| AI Rook | no official repo in search | issue / contact | same as LogicNodes |
+| Stratalize | no official repo (only an `api-evangelist` mirror) | issue / contact | same |
+| Langston | no repo in search | issue / contact | same |
+
+Rule: ≤2 PRs/week per repo, ≤5/week total, each PR materially different (per
+`docs/outreach/PR-PLAYBOOK.md`). Issue-form outreach follows the same body template minus
+the "Files" section.
+

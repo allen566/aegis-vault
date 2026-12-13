@@ -19,9 +19,10 @@ const guardrail = createX402Guardrail({
   // USDC atomic units (6 decimals): 1000 = $0.001 (the gateway minimum).
   policy: {
     type: 'limit',
-    maxPerTx: '5000',
+    maxPerTx: '10000',
     maxDaily: '50000',
-    tierThresholds: { smallThreshold: '5000', largeThreshold: '1000000' },
+    // 3000 ($0.003) is the real 402 quote for this call; stays auto-approved.
+    tierThresholds: { smallThreshold: '10000', largeThreshold: '1000000' },
   },
   spentToday: () => '0',
   sign,
@@ -31,11 +32,11 @@ const pay = withGuardrail(guardrail, async (payment) => ({ ok: true, settlement:
 
 const payments = [
   {
-    amount: '1000',
-    payTo: '0x00000000000000000000000000000000000000b0',
+    amount: '3000',
+    payTo: '0xDC59fa7b64988B846e76eC9849bb68f889071506',
     asset: 'USDC',
     chain: 'base',
-    purpose: 'POST /v1/chat/completions (min quote)',
+    purpose: 'POST /v1/chat/completions (real 402 challenge: 3000 USDC units)',
   },
   {
     amount: '100000',

@@ -21,7 +21,7 @@ it cannot stop a compromised client the way the EVM `SmartAccount` can.
 node examples/langston-guardrail/index.mjs
 ```
 
-Expected: the $0.01 call is `allowed`; the $0.50 probe is denied by `maxPerTx` ($0.01).
+Expected: the $0.02 call (real 402 challenge quote) is `allowed`; the $0.20 probe is denied by `maxPerTx` ($0.05).
 
 ## Why this target anyway
 

@@ -21,10 +21,10 @@ const guardrail = createX402Guardrail({
   // Amounts are integer base units (USDC has 6 decimals): 10000 = $0.01.
   policy: {
     type: 'limit',
-    maxPerTx: '10000',
+    maxPerTx: '50000',
     maxDaily: '100000',
-    // 10000 ($0.01) stays in the auto-approve tier.
-    tierThresholds: { smallThreshold: '20000', largeThreshold: '1000000' },
+    // 20000 ($0.02, the real 402 challenge) stays in the auto-approve tier.
+    tierThresholds: { smallThreshold: '30000', largeThreshold: '1000000' },
   },
   spentToday: () => '0',
   sign,
@@ -34,14 +34,14 @@ const pay = withGuardrail(guardrail, async (payment) => ({ ok: true, settlement:
 
 const payments = [
   {
-    amount: '10000',
-    payTo: '11111111111111111111111111111111',
+    amount: '20000',
+    payTo: 'LDaZqdnU6vVRxERqsQp7zKL1bTWfbUWxyjA57SxVviV',
     asset: 'USDC',
     chain: 'solana',
-    purpose: 'GET /api/search?q=aegis',
+    purpose: 'GET /api/search?q=test (real 402 challenge: 0.02 USDC)',
   },
   {
-    amount: '500000',
+    amount: '200000',
     payTo: '11111111111111111111111111111111',
     asset: 'USDC',
     chain: 'solana',
