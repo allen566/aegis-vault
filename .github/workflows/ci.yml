@@ -62,6 +62,10 @@ jobs:
         run: npm run test:release-packages
         timeout-minutes: 10
 
+      - name: Check guardrail examples
+        run: npm run test:guardrail-examples
+        timeout-minutes: 5
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

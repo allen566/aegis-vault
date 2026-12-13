@@ -16,6 +16,7 @@
     "test:release-packages": "npm run test --workspace packages/agent-keys --workspace packages/agent-sdk --workspace packages/chain-eth --workspace packages/chain-sol --workspace packages/chain-adapters --workspace packages/guardrail-x402 --workspace packages/guardrail-ap2 --workspace packages/guardrail-mandate --workspace packages/registry-8004 --workspace mcp-server --workspace packages/agent-keys-cli --workspace packages/agent-keys-mcp --workspace packages/agent-payment-scan --if-present",
     "scan:agent-payments": "node packages/agent-payment-scan/src/cli.js",
     "smoke:release": "node scripts/release-smoke.mjs",
+    "test:guardrail-examples": "node scripts/check-guardrail-examples.mjs",
     "sync:deny-list": "node scripts/sync-deny-list.mjs",
     "check:deny-list": "node scripts/sync-deny-list.mjs --check",
     "release:bump": "node scripts/release-bump.mjs",
