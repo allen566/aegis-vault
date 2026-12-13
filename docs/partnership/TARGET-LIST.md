@@ -108,8 +108,8 @@
 | jarvisclaw.ai | 200（文档站），14 处提及 | 保留 |
 | agents.ai-rook.com | 200，13 处提及 | 保留 |
 | x402agentic.ai | 200，64 处提及 | 保留 |
-| logicnodes.io | 200，首页无 x402 关键词（可能为前端渲染） | 待端点探测 |
-| stratalize.com | 200，首页无 x402 关键词（可能为前端渲染） | 待端点探测 |
-| langston.click | 200，2 处提及 | 待端点探测 |
+| logicnodes.io | 200，`/.well-known/x402` 返回 `x402Version: 2` 资源服务器清单 + OpenAPI 3.1 | 确认，P0 保留 |
+| stratalize.com | 200，`/.well-known/x402` 返回 x402 服务清单（pay-per-call 数据工具） | 确认，P0 保留 |
+| langston.click | 200，`/.well-known/x402` 返回 `x402Version: 2` 资源列表（如 `/api/search`） | 确认，P0 保留 |
 
-结论：P0 首批从 10 家收缩为 4 家确定 + 3 家待验证；Kaisha、PayAPI Market、Superhighway 三家确认消失，从名单删除。
+结论：8 家确认存活且暴露 x402 端点（Arch Tools、Octodamus、JarvisClaw、AI Rook、x402agentic.ai、LogicNodes、Stratalize、Langston）；4 家降级（bounty-api 边缘，AfaAgent / ag402 / hive-rosetta 休眠）；3 家确认消失（Kaisha、PayAPI Market、Superhighway）从名单删除。
