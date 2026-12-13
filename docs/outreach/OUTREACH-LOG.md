@@ -12,7 +12,7 @@
 
 | 目标 | 渠道 | 草稿 | 状态 |
 |---|---|---|---|
-| AI Rook (`Ai-Rook/agentic-escrow`) | GitHub issue | 待写（需先读 README 定位契合点） | 可 agent 执行 |
+| AI Rook (`Ai-Rook/agentic-escrow`) | GitHub issue | [airook.md](pr-drafts/airook.md) | 草稿就绪，待确认后由 agent 提交 |
 | Stratalize | 邮件 `security@stratalize.com` | [stratalize-email.md](messages/stratalize-email.md) | 待人工发送 |
 | LogicNodes | 邮件 `denneyconner5@gmail.com` | [logicnodes-email.md](messages/logicnodes-email.md) | 待人工发送 |
 | Langston | X DM `@walterj57301130` | [langston-x-dm.md](messages/langston-x-dm.md) | 待人工发送 |
