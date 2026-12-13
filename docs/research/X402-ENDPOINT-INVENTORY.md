@@ -10,11 +10,11 @@
 |---|---|---|---|---|
 | jarvisclaw.ai | 4,429 | billing block (not per-resource) | multi | LLM gateway: chat, image, video, TTS, Anthropic-native |
 | stratalize.com | 202 | `20000` atomic units (~$0.02) | `eip155:8453` (Base) | finance/legal/healthcare pay-per-call; has `mcp_endpoint` |
-| agents.ai-rook.com | 75 | not in `resources[]` | — | resources carry description only; pricing likely in `accepts` |
+| agents.ai-rook.com | 75 | not published per resource | — | `resources[]` are plain URLs (e.g. `/api/market-pulse`); escrow settlement |
 | logicnodes.io | 64 | `$0.001`–`$0.01` | multi-chain | has `attestation`, `mcp`, `openapi` keys |
 | octodamus.com | 14 | `micro_pricing` block | — | signal/adversary research desk, `/v2/*` |
 | langston.click | 1 | not in resource object | `solana:5eykt...` (mainnet) | single `/api/search` GET |
-| x402agentic.ai | 0 | — | — | `/.well-known/x402` returns 404; site alive, manifest absent |
+| x402agentic.ai | 0 | — | — | manifest 404 at `/.well-known/x402`, `/.well-known/x402.json`, `/x402.json`, `/api/.well-known/x402`; `/llms.txt` also 404 — treat as marketing-only until re-probed |
 | Deesmo/Arch-AI-Tools | n/a | n/a | — | repo-only, no `.well-known` host |
 
 ## Sample endpoints
