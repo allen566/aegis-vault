@@ -87,3 +87,29 @@
 - awesome-x402 生产部署名录：github.com/xpaysh/awesome-x402（2026-09-07 更新）
 - APA 创始成员 26 家：rain.xyz/resources/rain-launches-the-agentic-payments-alliance（2026-08-18）
 - x402 Foundation @ Linux Foundation 40 成员（2026-07-14 启动）
+
+---
+
+## 存活复核（2026-12-13）
+
+> 方法：`gh api repos/<owner>/<repo>` 取 `pushed_at` / `archived`；站点用 HTTP 跟随重定向取最终状态；首页关键词计数只作线索，不代表端点可用。
+
+| 目标 | 复核结果 | 判定 |
+|---|---|---|
+| Deesmo/Arch-AI-Tools | pushed 2026-12-08，55 个 open issue | 活跃，P0 保留 |
+| vncent786/bounty-api | pushed 2026-09-15 | 边缘，降级 |
+| AfaAgent/x402-api-suite | pushed 2026-07-27 | 休眠，降级 |
+| AetherCore-Dev/ag402 | pushed 2026-07-20 | 休眠，降级 |
+| srotzin/hive-rosetta | pushed 2026-05-02 | 休眠，降级 |
+| vladic-corp/kaisha-api | HTTP 404 | 移除 |
+| chetparker/x402-marketplace | HTTP 404 | 移除 |
+| superhighway.walls.sh | HTTP 410 Gone | 移除 |
+| octodamus.com | 200，首页 25 处 x402 提及 | 保留 |
+| jarvisclaw.ai | 200（文档站），14 处提及 | 保留 |
+| agents.ai-rook.com | 200，13 处提及 | 保留 |
+| x402agentic.ai | 200，64 处提及 | 保留 |
+| logicnodes.io | 200，首页无 x402 关键词（可能为前端渲染） | 待端点探测 |
+| stratalize.com | 200，首页无 x402 关键词（可能为前端渲染） | 待端点探测 |
+| langston.click | 200，2 处提及 | 待端点探测 |
+
+结论：P0 首批从 10 家收缩为 4 家确定 + 3 家待验证；Kaisha、PayAPI Market、Superhighway 三家确认消失，从名单删除。
