@@ -86,8 +86,8 @@ sees. `402` = payment required; body/headers carry the quote.
 | jarvisclaw.ai | `POST /v1/chat/completions` `{}` | 402 | 3000 units ($0.003) | `0xDC59fa7b64988B846e76eC9849bb68f889071506` | Base (`eip155:8453`), scheme `exact` + `upto` |
 | stratalize.com | `POST /api/x402/fx-rate-benchmark` `{}` | 402 | 20000 units ($0.02) | — | x402 v2 challenge body; price from manifest |
 | logicnodes.io | `GET /premium/snapshot` | 402 | (empty body) | — | price is in manifest ($0.005), not in the 402 body |
-| agents.ai-rook.com | `GET /api/market-pulse` | 200 | — | — | this endpoint is free; paid quotes live on other resources |
-| octodamus.com | `GET /v2/agent-signal` | 404 | — | — | manifest path not exact; re-pick a path from the manifest before the example is wired |
+| agents.ai-rook.com | `GET /api/market-pulse` | 200 | — | — | market-pulse/trade-idea/order-flow/liquidation-heatmap all return 200 free; kronos-score & backtest 404 (need params/POST). Manifest declares x402 but GET endpoints are currently free-tier. |
+| octodamus.com | `GET /v2/agent-signal` | 404 | — | — | Vercel 404 on direct GET; path is documented in the manifest with `micro_per_call` $0.01 pricing — likely host routing/WAF, not a manifest error. Example uses the documented $0.01 amount. |
 
 ## Outreach route mapping (2026-12-13)
 
