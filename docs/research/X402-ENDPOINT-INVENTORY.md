@@ -96,7 +96,7 @@ Whether a target accepts a PR depends on having a public repo. `gh search repos`
 | Server | Public repo found? | Route | First action |
 |---|---|---|---|
 | Octodamus | yes — `Octodamus/octodamus-core`, `Octodamus/octodamus-x402` | PR | open PR against `octodamus-x402` (smallest, most relevant) |
-| JarvisClaw | yes — `api-jarvisclaw/*` integration repos; `RanvirSinghN/JarvisClaw` (dormant) | PR | open PR against the most active `api-jarvisclaw/*` repo |
+| JarvisClaw | yes — `api-jarvisclaw/agent-intent-protocol`（MIT、PyPI、含 `spec/` + `CONTRIBUTING.md` + `examples/`） | issue first | `CONTRIBUTING.md` 要求 wire-format 变更先与 spec 对齐，故先提 issue 而非 PR；`x402-sentinel` 是 `Montanalabs/sentinel` 的 fork（Apache-2.0，未改动），不是其产品 |
 | LogicNodes | no official repo in search | issue / contact | post the example as an issue + code snippet, ask where it belongs |
 | AI Rook | no official repo in search | issue / contact | same as LogicNodes |
 | Stratalize | no official repo (only an `api-evangelist` mirror) | issue / contact | same |
