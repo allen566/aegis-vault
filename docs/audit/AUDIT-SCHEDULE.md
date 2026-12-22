@@ -37,9 +37,9 @@
 | Foundry 测试 | 已完成 | **94 passed**（SOW 仍写 49） |
 | JS 测试 | 已完成 | 10 个包、**726 个用例**，全部通过（SOW 仍写 697） |
 | npm 发布 | 已完成 | 12 个包已发布到 0.8.0 轮次版本 |
-| 外部 SOW | 草稿 | 可报价，但数字与范围需刷新 |
-| 范围增量（Phase 2–5） | **缺失** | 见 §3，冻结前必须补 |
-| 预算文档 | **缺失** | `pqc.js` 引用了 `docs/governance/PROPOSAL_AUDIT_BUDGET.md`，仓库中不存在 |
+| 外部 SOW | 草稿 v2 | 数字与范围已刷新（见 `AUDIT-SOW-EXTERNAL.md`），待补法务实体与联系地址 |
+| 范围增量（Phase 2–5） | 已完成初版 | `PHASE2C-AUDIT-ADDENDUM.md` 已覆盖 §3 的 1–8 项与 Phase 2 审计前加固 |
+| 预算文档 | 草案已建 | `docs/governance/PROPOSAL_AUDIT_BUDGET.md`（规划区间，待 M1 正式报价替换） |
 | 法务实体与联系地址 | **缺失** | SOW §7 尚未填写 |
 | 审计方短名单 | **未开始** | 商业审计与 Code4rena 尚未定 |
 | 部署证据 | 待刷新 | 需确认与冻结基线一致 |
@@ -115,14 +115,17 @@
 
 ## 9. 立即可执行
 
-| # | 动作 | 负责人 | 产出 |
-|---|---|---|---|
-| 1 | 写 `PHASE2C-AUDIT-ADDENDUM.md`（§3 的 1–7 项） | 安全负责人 | 范围增量附件 |
-| 2 | 刷新 SOW 数字（94 / 726、行数、发布版本） | 维护者 | SOW v2 |
-| 3 | 新建 `docs/governance/PROPOSAL_AUDIT_BUDGET.md` | 维护者 | 预算与 Lot 拆分 |
-| 4 | 确定 `AUDIT_BASELINE_SHA`（M0 结束时） | 维护者 | SOW 中的基线字段 |
-| 5 | 建立 3–5 家审计方短名单 | 维护者 | 选商表 |
+| # | 动作 | 负责人 | 产出 | 状态 |
+|---|---|---|---|---|
+| 1 | 写 `PHASE2C-AUDIT-ADDENDUM.md`（§3 的 1–7 项） | 安全负责人 | 范围增量附件 | 已完成初版（2026-12-22） |
+| 2 | 刷新 SOW 数字（94 / 全量 JS 用例、行数、发布版本） | 维护者 | SOW v2 | 已完成（2026-12-22） |
+| 3 | 新建 `docs/governance/PROPOSAL_AUDIT_BUDGET.md` | 维护者 | 预算与 Lot 拆分 | 已完成草案（2026-12-22） |
+| 4 | 确定 `AUDIT_BASELINE_SHA`（M0 结束时） | 维护者 | SOW 中的基线字段 | 待冻结（需先合并范围增量 PR） |
+| 5 | 建立 3–5 家审计方短名单 | 维护者 | 选商表 | 未开始 |
 
 ## 10. 变更记录
 
 - 2026-12-07：初版，基于 Phase 1–6 完成后的代码与发布状态。
+- 2026-12-22：M0 内部就绪推进——新增 `PHASE2C-AUDIT-ADDENDUM.md`（含 Phase 2 审计前加固明细），
+  刷新 `AUDIT-SOW-EXTERNAL.md` 数字与范围，新建 `docs/governance/PROPOSAL_AUDIT_BUDGET.md` 草案；
+  更新 §2 就绪度与 §9 状态。
