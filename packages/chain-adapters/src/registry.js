@@ -153,6 +153,25 @@ export async function deriveChainAddressesV2FromPQC(pqcPrivateKey, options = {})
   return deriveChainAddressesV2(sha256(Buffer.from(pqcPrivateKey)), options);
 }
 
+/**
+ * F1 convenience: derive nexus + v2 domain-separated eth/sol addresses from a
+ * PQC key pair. New deployments should use this instead of the frozen v1
+ * deriveChainAddresses(). NOTE: derived chain keys are recoverable from the
+ * PQC root private key — a leaked root exposes all chains' funds; domain
+ * separation only isolates derivation subtrees, it does not create an
+ * independent secret. High-value deployments should use separate custody/HSM
+ * keys per chain.
+ * @param {Buffer} pqcPublicKey
+ * @param {Buffer} pqcPrivateKey
+ * @param {{version?: number}} [options]
+ * @returns {Promise<{ nexus: string, eth: string, sol: string }>}
+ */
+export async function deriveChainAddressesV2WithNexus(pqcPublicKey, pqcPrivateKey, options = {}) {
+  const nexus = generateAddress(pqcPublicKey);
+  const { eth, sol } = await deriveChainAddressesV2FromPQC(pqcPrivateKey, options);
+  return { nexus, eth, sol };
+}
+
 export default {
   SUPPORTED_CHAINS,
   DERIVATION_VERSION,
@@ -163,5 +182,6 @@ export default {
   deriveChainAddressV2,
   deriveChainAddressesV2,
   deriveChainAddressV2FromPQC,
-  deriveChainAddressesV2FromPQC
+  deriveChainAddressesV2FromPQC,
+  deriveChainAddressesV2WithNexus
 };

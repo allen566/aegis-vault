@@ -67,12 +67,20 @@
  * outright for such envelopes, because its amount cannot be linked to the
  * hash. Callers must use sign_intent() instead.
  *
+ * PHASE2 HARDENING (default-deny legacy channel): for envelopes WITHOUT a
+ * bound policy, the legacy 'sign' channel is also disabled by default. An
+ * integrator must explicitly opt in at spawn time with
+ * `spawnSigner({ ..., allowLegacySign: true })`. Envelope-bound policies still
+ * refuse legacy 'sign' regardless of this flag.
+ *
  * USAGE
  * ─────
  *   import { spawnSigner } from 'aegis-vault';
  *   const signer = await spawnSigner({ envelope, password, policy });
- *   const sig = await signer.sign('0xabcdef...');            // legacy hash sign
  *   const sig2 = await signer.signIntent({ type:'agent_asset_intent', amount:'50', ... });
+ *   // Legacy hash signing is disabled by default. Opt in only for hash-signing
+ *   // callers whose amount is validated elsewhere:
+ *   //   spawnSigner({ envelope, password, policy, allowLegacySign: true })
  *   await signer.close();
  *
  * BREAKING CHANGE (v2.0): sign()'s second argument changed from a bare
@@ -353,6 +361,43 @@ export class SignerHandle {
 // ─── spawnSigner ─────────────────────────────────────────────────────────
 
 /**
+ * PHASE2 audit fix: the worker only needs OS/runtime essentials; never pass
+ * the parent's full environment (it may contain API keys, DB URLs, deploy
+ * secrets, etc.). Only explicitly allowlisted keys survive.
+ */
+const SIGNER_ENV_ALLOWLIST = new Set([
+  'path',
+  'pathext',
+  'systemroot',
+  'windir',
+  'comspec',
+  'home',
+  'userprofile',
+  'tmpdir',
+  'tmp',
+  'temp',
+  'lang',
+  'lc_all',
+  'lc_ctype',
+  'tz'
+]);
+
+export function buildSignerEnv(sourceEnv = process.env) {
+  const env = {};
+  for (const [key, value] of Object.entries(sourceEnv || {})) {
+    if (value !== undefined && SIGNER_ENV_ALLOWLIST.has(key.toLowerCase())) {
+      env[key] = value;
+    }
+  }
+  env.NODE_ENV = sourceEnv?.NODE_ENV || 'production';
+  // Explicit root/test downgrade switch is preserved only when set.
+  if (sourceEnv?.NGX_SIGNER_DOWNGRADE !== undefined) {
+    env.NGX_SIGNER_DOWNGRADE = sourceEnv.NGX_SIGNER_DOWNGRADE;
+  }
+  return env;
+}
+
+/**
  * Spawn an isolated signer child process.
  *
  * The child process:
@@ -367,13 +412,18 @@ export class SignerHandle {
  * @param {string} opts.password - Decryption password (sent once via IPC)
  * @param {object} [opts.policy] - Spend policy (see takeover.js)
  * @param {number} [opts.idleTimeoutMs=300000] - Idle timeout before auto-exit
+ * @param {boolean} [opts.allowLegacySign=false] - Explicit opt-in to the legacy
+ *   sign(hash, { amount }) channel for hash-signing callers whose amount is
+ *   validated elsewhere. Default false (fail-closed). Ignored under an
+ *   envelope-bound policy, which always refuses legacy sign().
  * @returns {Promise<SignerHandle>}
  */
 export async function spawnSigner({
   envelope,
   password,
   policy,
-  idleTimeoutMs = 5 * 60 * 1000
+  idleTimeoutMs = 5 * 60 * 1000,
+  allowLegacySign = false
 } = {}) {
   if (!envelope || !isValidEnvelope(envelope)) {
     throw new Error('Invalid or missing envelope');
@@ -387,7 +437,7 @@ export async function spawnSigner({
 
   const child = spawn(process.execPath, [workerPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, NODE_ENV: process.env.NODE_ENV || 'production' },
+    env: buildSignerEnv(process.env),
     execArgv: ['--no-deprecation']
   });
 
@@ -424,7 +474,8 @@ export async function spawnSigner({
       envelope,
       password,
       policy,
-      idleTimeoutMs
+      idleTimeoutMs,
+      allowLegacySign: allowLegacySign === true
     });
   });
 

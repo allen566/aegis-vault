@@ -18,12 +18,16 @@ import {
   encryptPrivateKey,
   decryptPrivateKey,
   deriveOpKeySeed,
+  deriveOpKeySeedV2,
+  OpKeyVersionRegistry,
   generateMasterKey,
   KEY_MODELS,
   issueCustodyToken,
   verifyCustodyToken,
+  createCustodyTokenRevocationList,
   checkSpendAllowed,
   checkSessionAccess,
+  authorizeSessionAccess,
   verifySessionSignature,
   takeoverGuard,
   takeoverWallet,
@@ -80,10 +84,11 @@ export async function createAgentIdentity(options = {}) {
  * Recover an agent identity from its encrypted envelope.
  * @param {object} envelope from createAgentIdentity / exportEncrypted
  * @param {string} password
+ * @param {{ throwOnError?: boolean }} [options]
  * @returns {import('aegis-vault').PQCWallet | null}
  */
-export function recoverAgentIdentity(envelope, password) {
-  return PQCWallet.importEncrypted(envelope, password);
+export function recoverAgentIdentity(envelope, password, options = {}) {
+  return PQCWallet.importEncrypted(envelope, password, options);
 }
 
 /**
@@ -404,11 +409,15 @@ export {
   encryptPrivateKey,
   decryptPrivateKey,
   deriveOpKeySeed,
+  deriveOpKeySeedV2,
   generateMasterKey,
   KEY_MODELS,
   issueCustodyToken,
   verifyCustodyToken,
+  createCustodyTokenRevocationList,
+  OpKeyVersionRegistry,
   checkSpendAllowed,
+  authorizeSessionAccess,
   takeoverGuard,
   takeoverWallet,
   spawnSigner,

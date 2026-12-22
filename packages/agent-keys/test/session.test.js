@@ -14,11 +14,13 @@ import assert from 'node:assert/strict';
 import {
   createSessionKey,
   checkSessionAccess,
+  authorizeSessionAccess,
   verifySessionSignature,
   getSessionTTL,
   isSessionExpired,
   generateKeyPair
 } from '../src/index.js';
+import { signSync } from '../src/pqc.js';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 const TEST_AGENT = 'my-agent-01';
@@ -45,7 +47,7 @@ test('createSessionKey produces a valid session key token', async () => {
   const session = validSession(privateKey);
 
   assert.equal(session.type, 'session_key');
-  assert.equal(session.version, 1);
+  assert.equal(session.version, 2);
   assert.equal(session.agentId, TEST_AGENT);
   assert.ok(session.issuedAt, 'must have issuedAt');
   assert.ok(session.expiresAt > session.issuedAt, 'expiresAt must be after issuedAt');
@@ -250,6 +252,127 @@ test('verifySessionSignature.rejects session with wrong issuer key', async () =>
   assert.equal(valid, false);
 });
 
+test('verifySessionSignature v2 canonical signing and v1 legacy compatibility', async () => {
+  const { publicKey, privateKey } = await generateKeyPair();
+
+  // v2: canonical JSON; reordered JS object properties still verify.
+  const v2 = validSession(privateKey);
+  assert.equal(v2.version, 2);
+  const reordered = {
+    signature: v2.signature,
+    maxDaily: v2.maxDaily,
+    maxPerTx: v2.maxPerTx,
+    allowedChains: v2.allowedChains,
+    allowedMethods: v2.allowedMethods,
+    allowedContracts: v2.allowedContracts,
+    expiresAt: v2.expiresAt,
+    issuedAt: v2.issuedAt,
+    agentId: v2.agentId,
+    version: v2.version,
+    type: v2.type
+  };
+  assert.equal(await verifySessionSignature(reordered, publicKey), true);
+
+  // v1: legacy tokens signed with JSON.stringify insertion order still verify.
+  const legacyScope = {
+    version: 1,
+    agentId: TEST_AGENT,
+    issuedAt: v2.issuedAt,
+    expiresAt: v2.expiresAt,
+    allowedContracts: v2.allowedContracts,
+    allowedMethods: v2.allowedMethods,
+    allowedChains: v2.allowedChains,
+    maxPerTx: v2.maxPerTx,
+    maxDaily: v2.maxDaily
+  };
+  const legacySig = signSync(JSON.stringify(legacyScope), privateKey);
+  const v1 = { type: 'session_key', ...legacyScope, signature: legacySig.toString('hex') };
+  assert.equal(await verifySessionSignature(v1, publicKey), true);
+
+  // Cross-version tests: each version accepts only its own preimage.
+  const v2ClaimingV1 = { ...v2, version: 1 };
+  assert.equal(await verifySessionSignature(v2ClaimingV1, publicKey), false);
+  const v1ClaimingV2 = { ...v1, version: 2 };
+  assert.equal(await verifySessionSignature(v1ClaimingV2, publicKey), false);
+
+  // Unknown version fails closed.
+  assert.equal(await verifySessionSignature({ ...v2, version: 3 }, publicKey), false);
+
+  // Tampering still fails.
+  assert.equal(await verifySessionSignature({ ...v2, maxPerTx: '999999' }, publicKey), false);
+});
+
+test('authorizeSessionAccess: combined fail-closed signature + agent + scope guard', async () => {
+  const { publicKey, privateKey } = await generateKeyPair();
+  const session = validSession(privateKey);
+  const ok = await authorizeSessionAccess(session, {
+    agentId: session.agentId,
+    contract: TEST_CONTRACT,
+    method: TEST_METHOD,
+    chain: TEST_CHAIN,
+    amount: '10'
+  }, { issuerPublicKey: publicKey });
+  assert.equal(ok.allowed, true);
+
+  // Missing issuer key / wrong key / forged payload fail closed.
+  assert.equal((await authorizeSessionAccess(session, { agentId: session.agentId })).allowed, false);
+  const other = await generateKeyPair();
+  const wrongKey = await authorizeSessionAccess(session, { agentId: session.agentId }, {
+    issuerPublicKey: other.publicKey
+  });
+  assert.equal(wrongKey.allowed, false);
+  assert.match(wrongKey.reason, /Invalid session signature/i);
+
+  const forged = { ...session, maxPerTx: '999999' };
+  const forgedResult = await authorizeSessionAccess(forged, {
+    agentId: session.agentId,
+    contract: TEST_CONTRACT,
+    method: TEST_METHOD,
+    chain: TEST_CHAIN,
+    amount: '10'
+  }, { issuerPublicKey: publicKey });
+  assert.equal(forgedResult.allowed, false);
+  assert.match(forgedResult.reason, /Invalid session signature/i);
+
+  // Agent binding is mandatory in the combined helper.
+  const missingAgent = await authorizeSessionAccess(session, {}, { issuerPublicKey: publicKey });
+  assert.equal(missingAgent.allowed, false);
+  assert.match(missingAgent.reason, /agentId is required/i);
+  const otherAgent = await authorizeSessionAccess(session, { agentId: 'agent-2' }, {
+    issuerPublicKey: publicKey
+  });
+  assert.equal(otherAgent.allowed, false);
+  assert.match(otherAgent.reason, /does not match session agentId/i);
+
+  // Missing/invalid expiry is rejected fail-closed.
+  const noExpiry = { ...session };
+  delete noExpiry.expiresAt;
+  assert.equal(checkSessionAccess(noExpiry, { amount: '1' }).allowed, false);
+  assert.match(checkSessionAccess(noExpiry, { amount: '1' }).reason, /no valid expiry/i);
+  assert.equal(checkSessionAccess({ ...session, expiresAt: NaN }, { amount: '1' }).allowed, false);
+
+  // Expired but validly signed session is denied.
+  const expired = createSessionKey(privateKey, {
+    agentId: session.agentId,
+    ttl: 60_000,
+    issuedAt: Date.now() - 120_000,
+    expiresAt: Date.now() - 60_000
+  });
+  const expiredResult = await authorizeSessionAccess(expired, { agentId: session.agentId }, {
+    issuerPublicKey: publicKey
+  });
+  assert.equal(expiredResult.allowed, false);
+  assert.match(expiredResult.reason, /expired/i);
+
+  // Whitelist/limit failures propagate through the combined helper.
+  const overLimit = await authorizeSessionAccess(
+    session,
+    { agentId: session.agentId, contract: TEST_CONTRACT, method: TEST_METHOD, chain: TEST_CHAIN, amount: '999999' },
+    { issuerPublicKey: publicKey }
+  );
+  assert.equal(overLimit.allowed, false);
+});
+
 test('createSessionKey rejects invalid TTL', async () => {
   const { privateKey } = await generateKeyPair();
   assert.throws(() => createSessionKey(privateKey, {
@@ -387,4 +510,88 @@ test('checkSessionAccess.enforces maxDaily even without spentToday', () => {
   const result = checkSessionAccess(session, { amount: '600' });
   assert.equal(result.allowed, false);
   assert.ok(result.reason.includes('daily limit') || result.reason.includes('maxPerTx'));
+});
+
+test('checkSessionAccess.fails closed when whitelisted context fields are missing', () => {
+  const baseSession = {
+    type: 'session_key',
+    version: 1,
+    agentId: TEST_AGENT,
+    issuedAt: Date.now() - 1000,
+    expiresAt: Date.now() + 86400000,
+    allowedContracts: [TEST_CONTRACT],
+    allowedMethods: ['transfer'],
+    allowedChains: ['ethereum'],
+    maxPerTx: '100',
+    maxDaily: '500',
+    signature: 'test'
+  };
+
+  // Missing each individual dimension must deny, not skip the whitelist.
+  const missingContract = checkSessionAccess(baseSession, {
+    method: 'transfer',
+    chain: 'ethereum',
+    amount: '10'
+  });
+  assert.equal(missingContract.allowed, false);
+  assert.match(missingContract.reason, /Contract is required.*whitelist/i);
+
+  const missingMethod = checkSessionAccess(baseSession, {
+    contract: TEST_CONTRACT,
+    chain: 'ethereum',
+    amount: '10'
+  });
+  assert.equal(missingMethod.allowed, false);
+  assert.match(missingMethod.reason, /Method is required.*whitelist/i);
+
+  const missingChain = checkSessionAccess(baseSession, {
+    contract: TEST_CONTRACT,
+    method: 'transfer',
+    amount: '10'
+  });
+  assert.equal(missingChain.allowed, false);
+  assert.match(missingChain.reason, /Chain is required.*whitelist/i);
+
+  // Empty / whitespace-only context values are treated as missing too.
+  const emptyContract = checkSessionAccess(baseSession, {
+    contract: '   ',
+    method: 'transfer',
+    chain: 'ethereum',
+    amount: '10'
+  });
+  assert.equal(emptyContract.allowed, false);
+  assert.match(emptyContract.reason, /Contract is required.*whitelist/i);
+
+  // Full valid context still passes.
+  const valid = checkSessionAccess(baseSession, {
+    contract: TEST_CONTRACT,
+    method: 'transfer',
+    chain: 'ethereum',
+    amount: '10'
+  });
+  assert.deepEqual(valid, { allowed: true });
+});
+
+test('checkSessionAccess.denies malformed whitelist structures', () => {
+  const session = {
+    type: 'session_key',
+    version: 1,
+    agentId: TEST_AGENT,
+    issuedAt: Date.now() - 1000,
+    expiresAt: Date.now() + 86400000,
+    allowedContracts: '0xnot-an-array',
+    allowedMethods: [],
+    allowedChains: [],
+    maxPerTx: '100',
+    maxDaily: '500',
+    signature: 'test'
+  };
+  const result = checkSessionAccess(session, {
+    contract: TEST_CONTRACT,
+    method: 'transfer',
+    chain: 'ethereum',
+    amount: '10'
+  });
+  assert.equal(result.allowed, false);
+  assert.match(result.reason, /Malformed session whitelist/);
 });

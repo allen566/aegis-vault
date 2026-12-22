@@ -4,6 +4,7 @@ node_modules/
 .env
 .env.local
 .npmrc
+.secrets/
 agents.json
 validators.json
 dist/

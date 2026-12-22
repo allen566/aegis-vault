@@ -7,16 +7,19 @@
  */
 import { generateKeyPair, sign, signSync, verify, hash } from './pqc.js';
 import { generateAddress, validateAddress } from './address.js';
-import { encryptPrivateKey, decryptPrivateKey, isValidEnvelope } from './encryption.js';
+import { encryptPrivateKey, decryptPrivateKey, isValidEnvelope, WalletEncryptionError } from './encryption.js';
 import { ShardedSecret, secureZero } from './secure.js';
 
 /**
  * PQC wallet.
  *
  * MEMORY MODEL: the private key is held as a ShardedSecret (XOR 2-of-2).
- * The plaintext key NEVER persists contiguously in memory — it exists only
+ * The plaintext key NEVER persists contiguously at rest — it exists only
  * for the millisecond-scale window of each sign/encrypt operation, inside
- * ShardedSecret.use(), and is deterministically zeroed afterwards.
+ * ShardedSecret.use()/usePrivateKey(), and is deterministically zeroed.
+ * NOTE (PHASE2 E1): both XOR shards live in the same process heap; sharding
+ * raises the cost of accidental extraction/dumps but is NOT a cryptographic
+ * guarantee against an attacker who can read the full process memory.
  * Call destroy() when the wallet is no longer needed.
  */
 export class PQCWallet {
@@ -32,16 +35,53 @@ export class PQCWallet {
 
   /**
    * Backward-compatible accessor. Each read reassembles a fresh plaintext
-   * copy — PREFER sign()/exportEncrypted()/destroy() which keep the key
+   * copy — PREFER sign()/exportEncrypted()/usePrivateKey() which keep the key
    * sharded. The returned buffer is caller-managed: secureZero() it when
    * done. Returns null after destroy().
+   *
+   * @deprecated PHASE2 E2: prefer usePrivateKey(fn), which zeroes the
+   * transient plaintext automatically after the synchronous callback.
    */
   get privateKey() {
     return this._sharded ? this._sharded._reassemble() : null;
   }
 
+  /** @deprecated Prefer usePrivateKey(fn). */
   get secretKey() {
     return this.privateKey;
+  }
+
+  /**
+   * PHASE2 E2: transient private-key access. Reassembles the plaintext only
+   * for the duration of a synchronous callback and deterministically zeroes
+   * it afterwards (including when the callback throws).
+   *
+   * The callback MUST NOT retain the buffer or return a Promise — use
+   * sign()/exportEncrypted() for standard operations.
+   *
+   * @template T
+   * @param {(privateKey: Buffer) => T} fn
+   * @returns {T}
+   */
+  usePrivateKey(fn) {
+    if (typeof fn !== 'function') {
+      throw new TypeError('usePrivateKey() requires a callback function');
+    }
+    if (!this._sharded) {
+      throw new Error('Wallet destroyed or keyless');
+    }
+    return this._sharded.use((privateKey) => {
+      const result = fn(privateKey);
+      if (result && typeof result.then === 'function') {
+        // The plaintext is zeroed as soon as this callback returns, so an
+        // async callback would observe a wiped buffer. Fail loudly instead.
+        if (typeof result.catch === 'function') result.catch(() => {});
+        throw new TypeError(
+          'usePrivateKey() callback must be synchronous — plaintext is zeroed when the callback returns'
+        );
+      }
+      return result;
+    });
   }
 
   /** Whether the wallet's key material has been destroyed. */
@@ -140,13 +180,30 @@ export class PQCWallet {
     );
   }
 
-  static importEncrypted(envelope, password) {
+  /**
+   * Import an encrypted wallet envelope.
+   *
+   * By default failures return null for backward compatibility. Pass
+   * `{ throwOnError: true }` to surface the underlying WalletEncryptionError
+   * (e.g. WEAK_PASSWORD, DEGRADED_KDF, AUTH_FAILED, INVALID_ENVELOPE) so
+   * operators can distinguish wrong passwords from tampered envelopes.
+   *
+   * @param {object} envelope
+   * @param {string} password
+   * @param {{ throwOnError?: boolean }} [options]
+   * @returns {PQCWallet|null}
+   */
+  static importEncrypted(envelope, password, options = {}) {
+    const throwOnError = options?.throwOnError === true;
     try {
-      if (!isValidEnvelope(envelope)) return null;
+      if (!isValidEnvelope(envelope)) {
+        throw new WalletEncryptionError('Invalid or unsupported envelope', 'INVALID_ENVELOPE');
+      }
       const privateKey = decryptPrivateKey(envelope, password);
       const publicKey = Buffer.from(envelope.metadata.publicKey, 'hex');
       return new PQCWallet(publicKey, privateKey, 0n);
     } catch (e) {
+      if (throwOnError) throw e;
       return null;
     }
   }

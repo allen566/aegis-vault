@@ -9,7 +9,8 @@ import {
   deriveChainAddressV2,
   deriveChainAddressesV2,
   deriveChainAddressV2FromPQC,
-  deriveChainAddressesV2FromPQC
+  deriveChainAddressesV2FromPQC,
+  deriveChainAddressesV2WithNexus
 } from '../src/registry.js';
 import { generateKeyPair } from 'aegis-vault';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
@@ -113,4 +114,18 @@ test('v2: addresses have valid formats', async () => {
   const { eth, sol } = await deriveChainAddressesV2FromPQC(GOLDEN_PRIV);
   assert.match(eth, /^0x[0-9a-fA-F]{40}$/);
   assert.match(sol, /^[1-9A-HJ-NP-Za-km-z]+$/);
+});
+
+test('v2: WithNexus returns native ng1 plus v2 domain-separated ETH/SOL (F1)', async () => {
+  const v1 = deriveChainAddresses(GOLDEN_PUB, GOLDEN_PRIV);
+  const v2 = await deriveChainAddressesV2WithNexus(GOLDEN_PUB, GOLDEN_PRIV);
+  assert.match(v2.nexus, /^ng1/);
+  assert.equal(v2.nexus, v1.nexus);
+  assert.notEqual(v2.eth, v1.eth);
+  assert.notEqual(v2.sol, v1.sol);
+  const direct = await deriveChainAddressesV2FromPQC(GOLDEN_PRIV);
+  assert.equal(v2.eth, direct.eth);
+  assert.equal(v2.sol, direct.sol);
+  const rotated = await deriveChainAddressesV2WithNexus(GOLDEN_PUB, GOLDEN_PRIV, { version: 2 });
+  assert.notEqual(rotated.eth, v2.eth);
 });

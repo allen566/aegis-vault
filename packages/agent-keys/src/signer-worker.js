@@ -65,6 +65,7 @@ let publicKey = null;   // Public key (Buffer)
 let address = null;     // Wallet address (string)
 let policy = null;      // Spend policy (object)
 let hasBoundPolicy = false; // envelope.metadata.spendPolicy present (P0-1)
+let allowLegacySign = false; // explicit runtime opt-in for legacy sign() (default deny)
 let idleTimer = null;   // Idle timeout timer
 let currentIdleTimeout = 5 * 60 * 1000; // Idle timeout in ms
 
@@ -125,6 +126,7 @@ function handleMessage(msg) {
           policy = hasBoundPolicy
             ? combineSpendPolicies(boundPolicy, msg.policy)
             : (msg.policy || {});
+          allowLegacySign = msg.allowLegacySign === true;
           currentIdleTimeout = msg.idleTimeoutMs || (5 * 60 * 1000);
 
           respond({ type: 'init_ok', address, policySource: hasBoundPolicy ? 'envelope-bound' : 'parent' });
@@ -152,6 +154,17 @@ function handleMessage(msg) {
             type: 'sign_fail',
             requestId: msg.requestId,
             error: 'Legacy sign() is disabled under an envelope-bound policy — amount/hash are unlinkable; use sign_intent() with the amount inside the payload (P0-1)'
+          });
+          return;
+        }
+        // PHASE2 hardening: default-deny the legacy channel even without a
+        // bound policy. Integrators must explicitly opt in at spawn time via
+        // allowLegacySign: true.
+        if (allowLegacySign !== true) {
+          respond({
+            type: 'sign_fail',
+            requestId: msg.requestId,
+            error: 'Legacy sign() is disabled by default (amount/hash are unlinkable) — use sign_intent(), or explicitly opt in via spawnSigner({ allowLegacySign: true })'
           });
           return;
         }

@@ -60,6 +60,42 @@ function deriveKey(password, salt) {
 }
 
 /**
+ * PHASE2 A3: password-strength guidance helper (non-breaking).
+ *
+ * The library keeps the historical hard minimum of 8 characters for backward
+ * compatibility, but new wallet creation flows should call this helper and
+ * require a score >= 3 (or at least address every returned issue).
+ *
+ * @param {string} password
+ * @returns {{ score: 0|1|2|3|4, label: 'weak'|'fair'|'good'|'strong', issues: string[] }}
+ */
+export function assessPasswordStrength(password) {
+  if (!password || typeof password !== 'string') {
+    return { score: 0, label: 'weak', issues: ['Password is required'] };
+  }
+  const issues = [];
+  if (password.length < 12) issues.push('Use at least 12 characters');
+  if (password.length < 8) issues.push('Minimum accepted length is 8 characters');
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(password)).length;
+  if (classes < 3) issues.push('Mix at least 3 character classes (lowercase, uppercase, digits, symbols)');
+  if (/^(.)\1+$/.test(password)) issues.push('Avoid repeated characters');
+  const commonPatterns = ['password', 'passphrase', '12345678', 'qwerty', 'letmein', 'admin', 'secret'];
+  const lowered = password.toLowerCase();
+  const hasCommon = commonPatterns.some((p) => lowered.includes(p));
+  if (hasCommon) issues.push('Avoid common words or patterns');
+
+  let score = 0;
+  if (password.length >= 8) score += 1;
+  if (password.length >= 12) score += 1;
+  if (classes >= 3) score += 1;
+  if (classes >= 4 && password.length >= 12 && !hasCommon) score += 1;
+  if (hasCommon || /^(.)\1+$/.test(password)) score = Math.max(0, score - 1);
+  score = Math.max(0, Math.min(4, score));
+  const label = score >= 4 ? 'strong' : score >= 3 ? 'good' : score >= 2 ? 'fair' : 'weak';
+  return { score, label, issues };
+}
+
+/**
  * Canonical Additional Authenticated Data for an envelope.
  *
  * Binds every envelope parameter EXCEPT the ciphertext/authTag into the GCM
@@ -323,6 +359,7 @@ export default {
   encryptPrivateKey,
   decryptPrivateKey,
   verifyPassword,
+  assessPasswordStrength,
   isValidEnvelope,
   getEncryptionInfo,
   WalletEncryptionError

@@ -17,6 +17,7 @@ import {
   isValidEnvelope,
   encryptPrivateKey
 } from '../src/index.js';
+import { buildSignerEnv } from '../src/signer.js';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 async function createTestEnvelope(wallet, password = 'test-password-88') {
@@ -26,6 +27,35 @@ async function createTestEnvelope(wallet, password = 'test-password-88') {
   }
   return { envelope, password };
 }
+
+test('buildSignerEnv strips secrets while preserving runtime essentials', () => {
+  const env = buildSignerEnv({
+    PATH: '/usr/bin',
+    SystemRoot: 'C:\\Windows',
+    HOME: '/home/agent',
+    NODE_ENV: 'test',
+    NGX_SIGNER_DOWNGRADE: '1',
+    SECRET_KEY: 'sk-live-do-not-leak',
+    AWS_SECRET_ACCESS_KEY: 'aws-secret',
+    OPENAI_API_KEY: 'openai-key',
+    CHAIN_PRIVATE_KEY: '0xdeadbeef',
+    DATABASE_URL: 'postgres://user:pass@host/db'
+  });
+  assert.equal(env.PATH, '/usr/bin');
+  assert.equal(env.SystemRoot, 'C:\\Windows');
+  assert.equal(env.HOME, '/home/agent');
+  assert.equal(env.NODE_ENV, 'test');
+  assert.equal(env.NGX_SIGNER_DOWNGRADE, '1');
+  assert.equal(env.SECRET_KEY, undefined);
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.equal(env.CHAIN_PRIVATE_KEY, undefined);
+  assert.equal(env.DATABASE_URL, undefined);
+
+  const defaults = buildSignerEnv({});
+  assert.equal(defaults.NODE_ENV, 'production');
+  assert.equal(Object.keys(defaults).length, 1);
+});
 
 // ─── Tests ───────────────────────────────────────────────────────────────
 test('[CRITICAL] spawnSigner with valid envelope produces init_ok', async () => {
@@ -46,7 +76,7 @@ test('[CRITICAL] signer.sign() produces a valid signature', async () => {
   const wallet = await PQCWallet.generate();
   const { envelope, password } = await createTestEnvelope(wallet);
 
-  const signer = await spawnSigner({ envelope, password });
+  const signer = await spawnSigner({ envelope, password, allowLegacySign: true });
   try {
     const sig = await signer.sign('0xabcdef1234567890');
     assert.ok(sig, 'signature must be returned');
@@ -66,7 +96,7 @@ test('signer.sign() with options.amount signs correctly', async () => {
   const { envelope, password } = await createTestEnvelope(wallet);
 
   // No policy — amount is ignored by the worker but still flows through IPC.
-  const signer = await spawnSigner({ envelope, password });
+  const signer = await spawnSigner({ envelope, password, allowLegacySign: true });
   try {
     const sig = await signer.sign('0xabcdef1234567890', { amount: '42' });
     assert.ok(sig && typeof sig === 'string' && sig.startsWith('0x'),
@@ -80,7 +110,7 @@ test('signer.rejects invalid hash format', async () => {
   const wallet = await PQCWallet.generate();
   const { envelope, password } = await createTestEnvelope(wallet);
 
-  const signer = await spawnSigner({ envelope, password });
+  const signer = await spawnSigner({ envelope, password, allowLegacySign: true });
   try {
     await assert.rejects(
       () => signer.sign('not-a-hex-string'),
@@ -88,6 +118,29 @@ test('signer.rejects invalid hash format', async () => {
     );
   } finally {
     await signer.close();
+  }
+});
+
+test('legacy sign() is disabled by default; allowLegacySign enables it explicitly', async () => {
+  const wallet = await PQCWallet.generate();
+  const { envelope, password } = await createTestEnvelope(wallet);
+
+  const denied = await spawnSigner({ envelope, password });
+  try {
+    await assert.rejects(
+      () => denied.sign('0xabcdef1234567890', { amount: '1' }),
+      /Legacy sign\(\) is disabled by default/i
+    );
+  } finally {
+    await denied.close();
+  }
+
+  const optedIn = await spawnSigner({ envelope, password, allowLegacySign: true });
+  try {
+    const sig = await optedIn.sign('0xabcdef1234567890', { amount: '1' });
+    assert.ok(typeof sig === 'string' && sig.startsWith('0x'));
+  } finally {
+    await optedIn.close();
   }
 });
 
@@ -275,7 +328,7 @@ test('signer respects spend policy (deny)', async () => {
   // Policy: require-approval mode — every spend denied.
   const policy = { type: 'require-approval' };
 
-  const signer = await spawnSigner({ envelope, password, policy });
+  const signer = await spawnSigner({ envelope, password, policy, allowLegacySign: true });
   try {
     await assert.rejects(
       () => signer.sign('0xaaaaaaaaaaaaaaaa', { amount: '5' }),
@@ -295,7 +348,7 @@ test('signer enforces limit mode maxPerTx against the REAL amount', async () => 
   // amount=50 → exceeds maxPerTx(5) → fails base check → rejected.
   const policy = { type: 'limit', maxPerTx: '5', maxDaily: '100' };
 
-  const signer = await spawnSigner({ envelope, password, policy });
+  const signer = await spawnSigner({ envelope, password, policy, allowLegacySign: true });
   try {
     // In-limit small spend passes.
     const sig = await signer.sign('0xbbbbbbbbbbbbbbbb', { amount: '3' });
@@ -318,7 +371,7 @@ test('signer fails CLOSED when policy set but no amount provided', async () => {
 
   const policy = { type: 'limit', maxPerTx: '5', maxDaily: '100' };
 
-  const signer = await spawnSigner({ envelope, password, policy });
+  const signer = await spawnSigner({ envelope, password, policy, allowLegacySign: true });
   try {
     await assert.rejects(
       () => signer.sign('0xdddddddddddddddd'),
@@ -336,7 +389,7 @@ test('signer returns timelock info for medium-tier spend', async () => {
   // unlimited base mode; default tiers small=10/large=100 → 50 is medium.
   const policy = { type: 'unlimited' };
 
-  const signer = await spawnSigner({ envelope, password, policy });
+  const signer = await spawnSigner({ envelope, password, policy, allowLegacySign: true });
   try {
     const result = await signer.sign('0xeeeeeeeeeeeeeeee', { amount: '50' });
     assert.ok(result && typeof result === 'object' && result.timelocked === true,
@@ -481,10 +534,11 @@ test('P0-1: legacy sign() is refused under an envelope-bound policy (C3)', async
   const envelope = await createBoundEnvelope(wallet, password, {
     type: 'limit', maxPerTx: '10', maxDaily: '50'
   });
-  const signer = await spawnSigner({ envelope, password });
+  const signer = await spawnSigner({ envelope, password, allowLegacySign: true });
   try {
     // The amount-hash link is unverifiable on this channel, so even a
-    // truthful small amount must not produce a signature.
+    // truthful small amount must not produce a signature. Envelope-bound
+    // policy still overrides the allowLegacySign opt-in.
     await assert.rejects(
       () => signer.sign('0x' + 'ab'.repeat(32), { amount: '1' }),
       /Legacy sign\(\) is disabled/i

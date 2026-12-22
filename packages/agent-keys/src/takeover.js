@@ -175,7 +175,14 @@ export function checkSpendAllowedTiered(config, ctx = {}) {
       };
 
     default:
-      return { allowed: true, tier: TIER_MODES.SMALL_AUTO };
+      // PHASE2 audit fix: unknown tier must fail closed instead of silently
+      // defaulting to small-auto approval.
+      return {
+        allowed: false,
+        tier,
+        reason: `unknown authorization tier "${tier}" (fail-closed)`,
+        requiresApproval: true
+      };
   }
 }
 
@@ -566,6 +573,11 @@ export function combineSpendPolicies(boundPolicy, requestedPolicy) {
 
 /**
  * Check whether a proposed spend is allowed under a spend config.
+ *
+ * LIMITED mode semantics: a single field set to 0 / omitted disables only that
+ * ceiling; both maxPerTx and maxDaily being 0/missing is rejected fail-closed
+ * (P1-5) because a "limit" policy without any ceiling is not a limit.
+ *
  * @param {object} config - spend config
  * @param {{ amount: bigint|number, spentToday: bigint|number }} ctx
  * @returns {{ allowed: boolean, reason?: string }}
@@ -671,9 +683,26 @@ export function takeoverGuard(before, after) {
  * @param {Buffer} masterKey
  * @param {string} agentId
  * @param {number} currentVersion
- * @returns {Promise<{ config, opKeySeed, version }>}
+ * @param {object} [options]
+ * @param {import('./derivation.js').OpKeyVersionRegistry} [options.registry]
+ *   Optional op-key version registry; when provided, rotation goes through
+ *   registry.rotate() so the previous version is recorded as revoked.
+ * @returns {Promise<{ config, opKeySeed, version, revokedVersion?: number|null }>}
  */
-export async function takeoverWallet(masterKey, agentId, currentVersion) {
+export async function takeoverWallet(masterKey, agentId, currentVersion, options = {}) {
+  const registry = options?.registry;
+  if (registry !== undefined && registry !== null) {
+    if (typeof registry.rotate !== 'function') {
+      throw new TypeError('options.registry must implement rotate(masterKey, agentId, currentVersion)');
+    }
+    const { opKeySeed, version, revokedVersion } = await registry.rotate(masterKey, agentId, currentVersion);
+    return {
+      config: { type: SPEND_MODES.REQUIRE_APPROVAL, takenOverAt: Date.now() },
+      opKeySeed,
+      version,
+      revokedVersion
+    };
+  }
   const version = currentVersion + 1;
   const opKeySeed = await import('./derivation.js').then(({ deriveOpKeySeed }) =>
     deriveOpKeySeed(masterKey, { agentId, version })
