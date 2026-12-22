@@ -72,7 +72,10 @@ export {
   SPEND_MODES,
   issueCustodyToken,
   verifyCustodyToken,
+  createCustodyTokenRevocationList,
+  OpKeyVersionRegistry,
   checkSpendAllowed,
+  authorizeSessionAccess,
   takeoverGuard,
   takeoverWallet
 } from './keys.js';

@@ -48,6 +48,20 @@ accept the real Dilithium2 / ML-DSA-44 private key (2560 bytes) and normalise it
 with SHA-256 first. `version` is a rotation counter (default `1`), independent of
 the derivation scheme version.
 
+Convenience (F1, recommended for new deployments): `deriveChainAddressesV2WithNexus(pqcPublicKey, pqcPrivateKey, { version })`
+returns `{ nexus, eth, sol }` using v2 domain-separated ETH/SOL derivation while keeping the native `ng1` address.
+
+### Threat model — PQC root compromise exposes all derived chains
+
+ETH and SOL keys are **derived from the PQC root private key** (no independent
+per-chain secret). If the root key leaks, every derived chain address's funds
+are recoverable together. v2 per-chain domain separation isolates derivation
+subtrees and prevents cross-purpose reuse, but it does **not** turn derived keys
+into independent secrets. For high-value deployments, keep separate custody/HSM
+keys per chain and treat root-key compromise as an all-chain incident. The v1
+`deriveChainAddresses` / `deriveChainAddress` outputs are frozen for backward
+compatibility; new deployments should use the v2 helpers above.
+
 ```js
 // v2: one PQC private key → domain-separated ETH/SOL addresses
 import { deriveChainAddressesV2FromPQC } from 'aegis-chain-adapters';

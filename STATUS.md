@@ -25,6 +25,7 @@
 
 ## Known open gaps
 
-See [SECURITY_GAP_ANALYSIS.md](SECURITY_GAP_ANALYSIS.md) (GAP-001 env-based
-keys, mTLS coverage). Upper-layer composition is **not yet audited** — do not
-represent it as production-ready.
+See [SECURITY_GAP_ANALYSIS.md](SECURITY_GAP_ANALYSIS.md) (GAP-001 closed in
+Sprint 8: production defaults to KMS-backed secrets; residual boundaries noted).
+Upper-layer composition is **not yet audited** — do not represent it as
+production-ready.

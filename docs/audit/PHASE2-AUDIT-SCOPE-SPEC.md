@@ -152,6 +152,37 @@
 
 ## 附：内部待办（审计启动前应完成的预处理，不阻塞 spec 发出）
 
-- [ ] `llms.txt` 的 `security-audited (2026-08-07)` 措辞收敛为"底层依赖经审计，上层组合审计进行中"（避免"审计完成前宣称生产可用"红线）
-- [ ] 上文 Critical 级疑点（PolicyTimelock 不持久化、envelope iterations 不校验、checkSessionAccess 缺字段放行）可考虑先发 quick-fix 再送审，缩减审计发现量
+- [x] `llms.txt` 的 `security-audited (2026-08-07)` 措辞收敛为"底层依赖经审计，上层组合审计进行中"（避免"审计完成前宣称生产可用"红线）
+- [x] 上文 Critical 级疑点（PolicyTimelock 不持久化、envelope iterations 不校验、checkSessionAccess 缺字段放行）已完成 quick-fix：
+  - PolicyTimelock 支持 store 持久化（跨重启测试）
+  - envelope KDF 参数下限 + v2 metadata AAD 绑定
+  - checkSessionAccess 白名单非空时缺失 context 字段 fail-closed
+  - 附带：checkSpendAllowedTiered 未知 tier 改为 fail-closed
+- [x] High 级预处理（已完成并有回归测试）：
+  - custody token 强制 >=32 字节 secret、签发内嵌 `jti`、提供 `createCustodyTokenRevocationList()` 即时撤销
+  - `PQCWallet.importEncrypted(..., { throwOnError: true })` 可显式暴露 `WalletEncryptionError` 错误码（默认 null 行为保留兼容）
+  - signer worker 不再继承父进程全量环境变量，仅白名单传入运行时必需变量
+  - legacy `sign()` 默认禁用，需 `spawnSigner({ allowLegacySign: true })` 显式开启；envelope-bound policy 始终拒绝 legacy
+- [x] session payload 版本化 canonical 序列化：
+  - 新签发 token 为 `version: 2`，仅接受 canonical JSON（key 排序）签名原文
+  - `version: 1` 旧 token 仅接受 legacy `JSON.stringify` 固定顺序原文（迁移兼容）
+  - 未知版本 fail-closed；每个版本严格对应唯一验签 preimage
+  - 回归覆盖：v2 canonical、v1 legacy、跨版本拒绝、未知版本拒绝、篡改拒绝
+- [x] session 鉴权防误用（Critical 级误用风险）：
+  - 新增 `authorizeSessionAccess(session, context, { issuerPublicKey })`：强制验签、有效 expiresAt、context.agentId 绑定、白名单与限额一并 fail-closed
+  - `checkSessionAccess`：缺失/非法 `expiresAt` 不再视为永不过期；提供 `context.agentId` 时校验与 `session.agentId` 一致
+  - 组合守卫通过 `aegis-vault` 与 `aegis-agent-sdk` 导出
+- [x] op-key 轮换旧版本吊销（`OpKeyVersionRegistry`）：
+  - 持久化每 agent `{ activeVersion, revokedVersions }`，采用与 `PolicyTimelock` 相同 `{ read, write }` store 语义
+  - `rotate()` 派生下一版本并自动将旧 active/current 版本加入 revoked；`isVersionActive` / `assertVersionActive` 默认拒绝已吊销或非 active 版本
+  - `revokeVersion()` 支持显式吊销（如泄漏场景）；store 故障与非法参数 fail-closed
+  - `takeoverWallet` 可选传入 `registry`，接管时同步吊销旧版本；跨重启与拒绝旧版本测试覆盖
+  - op-key 轮换默认升级为 v2 域分离派生（`rotateOpKeyV2` / `deriveOpKeySeedV2`，purpose domain=`op-key`）；`deriveOpKeySeed` / `rotateOpKey` 旧路径保留 byte-compatible 兼容；registry 持久化 `derivationVersion` 并拒绝跨重启混用
+- [x] B1 agentId 注入/格式校验：新增 `validateAgentId()`，拒绝含 `/`、`\`、控制字符、首尾空白及超过 128 字符的 agentId；v1/v2 派生与 `OpKeyVersionRegistry` 统一校验
+- [x] E2 `PQCWallet.privateKey` getter 加固：新增同步瞬时访问 API `usePrivateKey(fn)`，回调结束后自动清零（异常与异步回调均拒绝）；原 getter 标记 deprecated 保留兼容
+- [x] A3 口令强度指引：新增 `assessPasswordStrength(password)` 返回 `{ score, label, issues }`；保留 8 位兼容下限，新钱包流程建议要求 `score >= 3`；回归测试覆盖弱口令/强口令
+- [x] B3 时钟回拨防护：`isKeyExpired(expiresAt, { now, lastSeenAt })` 按 `max(now, lastSeenAt)` 判定且非法过期时间 fail-closed；新增 `MonotonicClock({ store, nowFn })` 单调时钟/持久化 watermark；回归覆盖回拨与重启恢复
+- [x] C6 signer-worker 权威逻辑验证：新增 `signer-worker-authority.test.js`，raw JSON-line IPC 直连 worker，独立验证默认禁用 legacy、sign_intent 策略/金额校验、sign_message 拒绝 hash-shaped 与 asset-intent、尺寸上限、未初始化与非法 init
+- [x] E1 ShardedSecret / 钱包措辞统一：`wallet.js` 文件头与 `secure.js` 边界声明明确“同进程堆分片仅提高提取/脱库成本，不是密码学保证”，外宣 `llms.txt` 口径保持一致
+- [x] F1 多链根泄漏边界：新增 `deriveChainAddressesV2WithNexus(pqcPublicKey, pqcPrivateKey, { version })`；chain-adapters README 明确“PQC 根泄漏=全链资产暴露”、v2 域分离不产生独立密钥、高价值部署按链独立托管/HSM；v1 API 冻结兼容并补充回归测试
 - [ ] 决定审计路径：商业审计方（如 Trail of Bits / OtterSec / Zellic 量级）vs 开源 bounty + 知名 reviewer

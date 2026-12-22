@@ -170,6 +170,17 @@ export function buildChainEnvConfig({ profile, secretResolver } = {}) {
         'CHAIN_PROFILE=production requires an explicit SMART_ACCOUNT_ARTIFACT path.',
       );
     }
+    // GAP-001 严格默认：production 一律禁止 env 明文操作密钥，必须由 KMS 后端
+    // resolver 解析（NEXUS_SECRET_BACKEND=kms）。未接线 KMS 或使用 env/file resolver
+    // 均在启动时 fail-closed 拒绝，不再静默接受明文 env（local/testnet 不受影响）。
+    if (resolved === 'production' && !(secretResolver && secretResolver.backend === 'kms')) {
+      fail(
+        'PRODUCTION_SECRET_BACKEND_REQUIRED',
+        'CHAIN_PROFILE=production requires a KMS secret resolver (set NEXUS_SECRET_BACKEND=kms ' +
+        'with NEXUS_VAULT_ADDR / NEXUS_VAULT_TOKEN, and pass secrets as vault:<path>#<FIELD> refs). ' +
+        'Plaintext env operation keys are rejected in production (GAP-001).',
+      );
+    }
     // 角色分离 (Sprint 2.6 T2): owner 与 relayer 必须是不同私钥。owner 控制
     // 部署/会话生命周期，relayer 控制广播面 —— 合并会让单一私钥泄漏即全权接管。
     if (ownerPk.toLowerCase() === relayerPk.toLowerCase()) {

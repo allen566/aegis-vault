@@ -106,6 +106,26 @@ test('[CRITICAL] PQCWallet holds no contiguous plaintext key at rest (object-gra
   }
 });
 
+test('PQCWallet.usePrivateKey zeroes transient plaintext after synchronous callback (E2)', async () => {
+  const wallet = await PQCWallet.generate();
+  let observed = null;
+  const sigHex = wallet.usePrivateKey((pk) => {
+    observed = pk;
+    assert.equal(pk.length, DILITHIUM2_PRIVATE_KEY_LENGTH);
+    return signSync('use-private-key', pk).toString('hex');
+  });
+  assert.ok(observed, 'callback must receive a plaintext buffer');
+  assert.ok(observed.every((b) => b === 0), 'transient buffer must be zeroed after callback');
+  assert.equal(await wallet.verify('use-private-key', sigHex), true);
+
+  // Async callbacks are rejected: the plaintext is already wiped on return.
+  assert.throws(() => wallet.usePrivateKey(() => Promise.resolve(1)), /must be synchronous/i);
+  assert.throws(() => wallet.usePrivateKey(null), /callback function/i);
+
+  wallet.destroy();
+  assert.throws(() => wallet.usePrivateKey(() => 1), /destroyed|keyless/i);
+});
+
 test('PQCWallet.sign() works under sharded model and produces a valid signature', async () => {
   const wallet = await PQCWallet.generate();
   const sigHex = await wallet.sign('attack-test-message');

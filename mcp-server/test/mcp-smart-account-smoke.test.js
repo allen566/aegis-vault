@@ -95,6 +95,9 @@ function withEnv(patch, fn) {
   }
 }
 
+// 冷启动或高负载时 ethers 与 @ethereumjs/vm 的模块加载可能很慢，允许用环境变量提高超时。
+const SPAWN_TIMEOUT_MS = Number(process.env.SMOKE_CHAIN_TIMEOUT_MS) || 120_000;
+
 /**
  * 拉起一条独立链进程（独立 OS 进程 + 独立 HTTP JSON-RPC），预充值三个操作地址。
  * 进程就绪后在 stdout 打印 __SMOKE_CHAIN_URL__=<url>，随后常驻。
@@ -126,10 +129,12 @@ process.on('SIGTERM', async () => { clearInterval(keep); await chain.stop(); pro
   });
   return new Promise((resolve, reject) => {
     let buf = '';
+    let errBuf = '';
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error('smoke chain spawn timeout (15s)'));
-    }, 15000);
+      const detail = (errBuf || buf).trim().slice(-500);
+      reject(new Error(`smoke chain spawn timeout (${SPAWN_TIMEOUT_MS}ms)${detail ? `; child output: ${detail}` : ''}`));
+    }, SPAWN_TIMEOUT_MS);
     child.stdout.on('data', (d) => {
       buf += d.toString();
       const m = buf.match(/__SMOKE_CHAIN_URL__=(.+?)\r?\n/);
@@ -138,7 +143,10 @@ process.on('SIGTERM', async () => { clearInterval(keep); await chain.stop(); pro
         resolve({ child, url: m[1].trim() });
       }
     });
-    child.stderr.on('data', (d) => process.stderr.write(`[smoke-chain] ${d}`));
+    child.stderr.on('data', (d) => {
+      errBuf += d.toString();
+      process.stderr.write(`[smoke-chain] ${d}`);
+    });
     child.on('error', (e) => {
       clearTimeout(timer);
       reject(e);

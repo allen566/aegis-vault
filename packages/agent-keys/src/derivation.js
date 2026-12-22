@@ -21,6 +21,31 @@ const NETWORK_SALT = 'nexus-genesis-mainnet-beta';
 const MASTER_KEY_LENGTH = 32;
 const OP_KEY_SEED_LENGTH = 32;
 const HKDF_HASH = 'sha256';
+const MAX_AGENT_ID_LENGTH = 128;
+// PHASE2 B1: '/' is the HKDF info segment delimiter; backslash and control
+// chars are rejected as well so an agentId can never forge/misalign segments.
+const UNSAFE_AGENT_ID_RE = /[\/\\\u0000-\u001f\u007f]/;
+
+/**
+ * Validate an agentId used in HKDF info strings / registry keys.
+ * @param {string} agentId
+ * @returns {string}
+ */
+export function validateAgentId(agentId) {
+  if (!agentId || typeof agentId !== 'string' || agentId.trim() === '') {
+    throw new TypeError('agentId is required for key derivation');
+  }
+  if (agentId.length > MAX_AGENT_ID_LENGTH) {
+    throw new TypeError(`Invalid agentId: exceeds ${MAX_AGENT_ID_LENGTH} characters`);
+  }
+  if (UNSAFE_AGENT_ID_RE.test(agentId)) {
+    throw new TypeError('Invalid agentId: must not contain "/", "\\" or control characters');
+  }
+  if (agentId !== agentId.trim()) {
+    throw new TypeError('Invalid agentId: must not have leading or trailing whitespace');
+  }
+  return agentId;
+}
 
 /**
  * Derivation version marker.
@@ -70,7 +95,10 @@ export async function deriveDomainSeed(rootKey, options) {
     throw new Error('domain is required for v2 derivation');
   }
   if (!isValidMasterKey(rootKey)) throw new Error('Invalid root key: must be 32 bytes');
-  if (domain === DERIVATION_DOMAINS.OP_KEY && !agentId) {
+  if (agentId !== undefined && agentId !== null) {
+    validateAgentId(agentId);
+  }
+  if (domain === DERIVATION_DOMAINS.OP_KEY && (agentId === undefined || agentId === null)) {
     throw new Error('agentId is required for op-key domain derivation');
   }
 
@@ -132,7 +160,7 @@ export function isValidMasterKey(key) {
  */
 export async function deriveOpKeySeed(masterKey, options) {
   const { agentId, version = 1, salt = NETWORK_SALT } = options;
-  if (!agentId) throw new Error('agentId is required for key derivation');
+  validateAgentId(agentId);
   if (!isValidMasterKey(masterKey)) throw new Error('Invalid master key: must be 32 bytes');
 
   const info = `agent-op-key/${agentId}/v${version}`;
@@ -200,11 +228,70 @@ export function verifyOpKeyFingerprint(privateKey, expectedFingerprint) {
 
 /**
  * Check whether a key/authorization has expired.
+ *
+ * PHASE2 B3: callers may supply a `lastSeenAt` watermark so a wall-clock
+ * rollback cannot resurrect an already-expired key: expiry is evaluated at
+ * max(now, lastSeenAt). Missing/invalid expiresAt fails closed (expired).
  * @param {number} expiresAt ms timestamp
+ * @param {{ now?: number, lastSeenAt?: number }} [options]
  * @returns {boolean}
  */
-export function isKeyExpired(expiresAt) {
-  return Date.now() > expiresAt;
+export function isKeyExpired(expiresAt, options = {}) {
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return true;
+  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+  const lastSeenAt = typeof options.lastSeenAt === 'number' && Number.isFinite(options.lastSeenAt)
+    ? options.lastSeenAt
+    : now;
+  return Math.max(now, lastSeenAt) > expiresAt;
+}
+
+export const MONOTONIC_CLOCK_STORE_KEY = 'clock:monotonic:last_seen';
+
+/**
+ * Monotonic clock with optional persistence (PHASE2 B3).
+ *
+ * Wraps a wall clock (`nowFn`, default Date.now) and never returns less than
+ * the highest timestamp previously observed/persisted. Use `isExpired()` or
+ * pass `lastSeenAt` into isKeyExpired() so clock rollback cannot revive
+ * expired keys.
+ */
+export class MonotonicClock {
+  constructor({ store = null, nowFn = () => Date.now() } = {}) {
+    if (store !== null && (typeof store !== 'object' || typeof store.read !== 'function' || typeof store.write !== 'function')) {
+      throw new TypeError('store must implement read(key) and write(key, value)');
+    }
+    if (typeof nowFn !== 'function') {
+      throw new TypeError('nowFn must be a function');
+    }
+    this._store = store;
+    this._nowFn = nowFn;
+    const persisted = store ? store.read(MONOTONIC_CLOCK_STORE_KEY) : null;
+    this._lastSeen = typeof persisted === 'number' && Number.isFinite(persisted) ? persisted : 0;
+  }
+
+  /** @returns {number} effective monotonic timestamp in ms */
+  now() {
+    const raw = this._nowFn();
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      throw new Error('clock source returned an invalid timestamp');
+    }
+    const effective = Math.max(raw, this._lastSeen);
+    if (effective > this._lastSeen) {
+      this._lastSeen = effective;
+      if (this._store) this._store.write(MONOTONIC_CLOCK_STORE_KEY, effective);
+    }
+    return effective;
+  }
+
+  get lastSeen() {
+    return this._lastSeen;
+  }
+
+  /** @param {number} expiresAt ms timestamp */
+  isExpired(expiresAt) {
+    const now = this.now();
+    return isKeyExpired(expiresAt, { now, lastSeenAt: this._lastSeen });
+  }
 }
 
 /**
@@ -220,10 +307,202 @@ export async function rotateOpKey(masterKey, agentId, currentVersion) {
   return { opKeySeed, version };
 }
 
+/**
+ * v2 rotation: next operation-key seed via purpose-domain-separated derivation
+ * (root key → 'op-key' purpose domain → agentId/version). Preferred for all
+ * new rotations; rotateOpKey() remains the byte-compatible legacy path.
+ * @param {Buffer} masterKey
+ * @param {string} agentId
+ * @param {number} currentVersion
+ * @returns {Promise<{ opKeySeed: Buffer, version: number, derivationVersion: number }>}
+ */
+export async function rotateOpKeyV2(masterKey, agentId, currentVersion) {
+  const version = currentVersion + 1;
+  const opKeySeed = await deriveOpKeySeedV2(masterKey, { agentId, version });
+  return { opKeySeed, version, derivationVersion: DERIVATION_VERSION };
+}
+
+export const OP_KEY_REGISTRY_KEY_PREFIX = 'opkey:registry:';
+
+/**
+ * Persistent op-key version registry (PHASE2 audit fix: rotateOpKey alone
+ * only derives a new version — old versions stayed usable forever).
+ *
+ * Tracks per-agent { activeVersion, revokedVersions } and provides:
+ *   - rotate(masterKey, agentId, currentVersion?) → derives next version,
+ *     marks previous/current version revoked, persists before returning
+ *   - isVersionActive / assertVersionActive → fail-closed version checks for
+ *     application/signing layers before using an op-key seed
+ *   - revokeVersion(agentId, version) → explicit revocation (e.g. compromise)
+ *
+ * Persistence uses the same store interface as PolicyTimelock:
+ *   { read(key) → value|null, write(key, value) → void }
+ * Store failures propagate (fail-closed). Without a store the registry is
+ * process-local (restart loses revocation state).
+ */
+export class OpKeyVersionRegistry {
+  /**
+   * @param {object} [options]
+   * @param {{read:Function, write:Function}|null} [options.store]
+   * @param {1|2} [options.derivationVersion=2] 2 = v2 purpose-domain-separated
+   *   derivation (default). 1 is legacy byte-compatible opt-in.
+   */
+  constructor({ store = null, derivationVersion = DERIVATION_VERSION } = {}) {
+    if (store !== null && (typeof store !== 'object' || typeof store.read !== 'function' || typeof store.write !== 'function')) {
+      throw new TypeError('store must implement read(key) and write(key, value)');
+    }
+    if (derivationVersion !== 1 && derivationVersion !== 2) {
+      throw new TypeError('derivationVersion must be 1 or 2');
+    }
+    this._store = store;
+    this._memory = new Map();
+    this._derivationVersion = derivationVersion;
+  }
+
+  _key(agentId) {
+    validateAgentId(agentId);
+    return `${OP_KEY_REGISTRY_KEY_PREFIX}${agentId}`;
+  }
+
+  _normalize(state) {
+    if (!state || typeof state !== 'object') {
+      throw new Error('Invalid op-key registry state');
+    }
+    const activeVersion = Number.isInteger(state.activeVersion) && state.activeVersion >= 0
+      ? state.activeVersion
+      : 0;
+    const revokedVersions = Array.isArray(state.revokedVersions)
+      ? [...new Set(state.revokedVersions.filter(v => Number.isInteger(v) && v > 0))].sort((a, b) => a - b)
+      : [];
+    const derivationVersion = state.derivationVersion === 1 ? 1 : 2;
+    return {
+      activeVersion,
+      revokedVersions,
+      derivationVersion,
+      updatedAt: typeof state.updatedAt === 'number' ? state.updatedAt : 0
+    };
+  }
+
+  _load(agentId) {
+    const key = this._key(agentId);
+    let raw;
+    if (this._store) {
+      raw = this._store.read(key);
+    } else {
+      raw = this._memory.get(key) ?? null;
+    }
+    return raw
+      ? this._normalize(raw)
+      : { activeVersion: 0, revokedVersions: [], derivationVersion: this._derivationVersion, updatedAt: 0 };
+  }
+
+  _save(agentId, state) {
+    const key = this._key(agentId);
+    const normalized = this._normalize({
+      ...state,
+      derivationVersion: this._derivationVersion
+    });
+    if (this._store) this._store.write(key, normalized);
+    else this._memory.set(key, normalized);
+    return { ...normalized, revokedVersions: [...normalized.revokedVersions] };
+  }
+
+  getState(agentId) {
+    const state = this._load(agentId);
+    return { ...state, revokedVersions: [...state.revokedVersions] };
+  }
+
+  getActiveVersion(agentId) {
+    const state = this._load(agentId);
+    if (state.activeVersion > 0 && !state.revokedVersions.includes(state.activeVersion)) {
+      return state.activeVersion;
+    }
+    return null;
+  }
+
+  isVersionActive(agentId, version) {
+    if (!Number.isInteger(version) || version <= 0) return false;
+    return this.getActiveVersion(agentId) === version;
+  }
+
+  assertVersionActive(agentId, version) {
+    if (!this.isVersionActive(agentId, version)) {
+      const active = this.getActiveVersion(agentId);
+      throw new Error(
+        `Operation key version ${version} for agent ${agentId} is revoked or not active (activeVersion=${active ?? 'none'})`
+      );
+    }
+    return true;
+  }
+
+  revokeVersion(agentId, version) {
+    if (!Number.isInteger(version) || version <= 0) {
+      throw new TypeError('version must be a positive integer');
+    }
+    const state = this._load(agentId);
+    const revoked = new Set(state.revokedVersions);
+    revoked.add(version);
+    return this._save(agentId, {
+      activeVersion: state.activeVersion,
+      revokedVersions: [...revoked].sort((a, b) => a - b),
+      updatedAt: Date.now()
+    });
+  }
+
+  /**
+   * Rotate to the next op-key version and revoke the previous active/current
+   * version. Uses the same derivation path as rotateOpKey() for compatibility.
+   * @returns {Promise<{ opKeySeed: Buffer, version: number, revokedVersion: number|null, state: object }>}
+   */
+  async rotate(masterKey, agentId, currentVersion = null) {
+    if (currentVersion !== null && currentVersion !== undefined) {
+      if (!Number.isInteger(currentVersion) || currentVersion < 0) {
+        throw new TypeError('currentVersion must be a non-negative integer');
+      }
+    }
+    const state = this._load(agentId);
+    if (state.activeVersion > 0 && state.derivationVersion !== this._derivationVersion) {
+      throw new Error(
+        `op-key registry derivationVersion mismatch for agent ${agentId}: ` +
+        `stored=${state.derivationVersion}, requested=${this._derivationVersion}`
+      );
+    }
+    const maxRevoked = state.revokedVersions.length ? Math.max(...state.revokedVersions) : 0;
+    const base = Math.max(
+      state.activeVersion,
+      maxRevoked,
+      Number.isInteger(currentVersion) ? currentVersion : 0
+    );
+    const rotated = this._derivationVersion === 2
+      ? await rotateOpKeyV2(masterKey, agentId, base)
+      : await rotateOpKey(masterKey, agentId, base);
+    const { opKeySeed, version } = rotated;
+
+    const revoked = new Set(state.revokedVersions);
+    if (state.activeVersion > 0) revoked.add(state.activeVersion);
+    if (base > 0) revoked.add(base);
+
+    const saved = this._save(agentId, {
+      activeVersion: version,
+      revokedVersions: [...revoked].sort((a, b) => a - b),
+      updatedAt: Date.now()
+    });
+    return {
+      opKeySeed,
+      version,
+      revokedVersion: base > 0 ? base : null,
+      state: saved
+    };
+  }
+}
+
 export default {
   KEY_MODELS,
   DERIVATION_VERSION,
   DERIVATION_DOMAINS,
+  OP_KEY_REGISTRY_KEY_PREFIX,
+  OpKeyVersionRegistry,
+  validateAgentId,
   isValidMasterKey,
   deriveOpKeySeed,
   deriveOpKeySeedV2,
@@ -233,5 +512,8 @@ export default {
   generateMasterKey,
   verifyOpKeyFingerprint,
   isKeyExpired,
-  rotateOpKey
+  MONOTONIC_CLOCK_STORE_KEY,
+  MonotonicClock,
+  rotateOpKey,
+  rotateOpKeyV2
 };

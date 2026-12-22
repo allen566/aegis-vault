@@ -2,7 +2,7 @@
 
 **Subject:** Aegis Vault — delegated authorization for autonomous agents  
 **Repository:** https://github.com/nexus-genesis/aegis-vault  
-**Status of this document:** draft for quoting, not a signed agreement
+**Status of this document:** draft v2 (numbers refreshed 2026-12-22), for quoting, not a signed agreement
 
 This is the external-facing companion to the internal scope documents. It exists
 so an auditor can price the work without first reading 4,000 lines of internal
@@ -30,16 +30,20 @@ scheduled separately.
 
 | Module | Path | ~lines |
 |---|---|---|
-| Encrypted envelope (AES-256-GCM) | `packages/agent-keys/src/encryption.js` | 176 |
-| Three-layer derivation | `packages/agent-keys/src/derivation.js` | 139 |
-| Human takeover / limits | `packages/agent-keys/src/takeover.js` | 481 |
-| Session keys | `packages/agent-keys/src/session.js` | 389 |
-| Custody tokens | `packages/agent-keys/src/custody.js` | 97 |
-| Isolated signing process | `src/signer.js` + `signer-worker.js` | 775 |
+| Encrypted envelope (AES-256-GCM) | `packages/agent-keys/src/encryption.js` | 339 |
+| Three-layer derivation | `packages/agent-keys/src/derivation.js` | 480 |
+| Human takeover / limits | `packages/agent-keys/src/takeover.js` | 682 |
+| Session keys | `packages/agent-keys/src/session.js` | 474 |
+| Custody tokens | `packages/agent-keys/src/custody.js` | 209 |
+| Isolated signing process | `packages/agent-keys/src/signer.js` + `signer-worker.js` | 867 |
 | Memory hygiene | `packages/agent-keys/src/secure.js` | 227 |
-| Wallet lifecycle | `wallet.js` + `bindMasterKey.js` + `address.js` | 424 |
+| Wallet lifecycle | `wallet.js` + `bindMasterKey.js` + `address.js` | 480 |
 
-Approx. 2,700 lines. Detailed question list: `PHASE2-AUDIT-SCOPE-SPEC.md` §3 (domains A–E).
+Approx. 3,800 lines (measured 2026-12-22; includes envelope v2 AAD, session v2 canonical
+signing + `authorizeSessionAccess`, custody `jti`/revocation, signer worker env whitelist
+and legacy `sign()` disabled by default). Detailed question lists:
+`PHASE2-AUDIT-SCOPE-SPEC.md` §3 (domains A–E) and `PHASE2C-AUDIT-ADDENDUM.md` §2–§3
+(phase 2–5 changes and pre-audit hardening).
 
 ### Lot B — on-chain settlement and offline authority (new, Dec 2026)
 
@@ -47,11 +51,13 @@ Approx. 2,700 lines. Detailed question list: `PHASE2-AUDIT-SCOPE-SPEC.md` §3 (d
 |---|---|---|
 | Settlement leg | `contracts/solidity/src/SmartAccount.sol` (delta: `settlementToken`, `enableSettlement`, `_safeTransfer`, `_parseAddress`, `nonReentrant`) | 141 |
 | Settlement tests | `contracts/solidity/test/Settlement.t.sol` + mocks | 284 |
-| Spend Mandate verifier | `packages/guardrail-mandate/src/index.js` | 330 |
-| Mandate specification | `docs/SPEND-MANDATE-SPEC.md` | 420 |
+| Spend Mandate verifier | `packages/guardrail-mandate/src/index.js` | 296 |
+| Mandate specification | `docs/SPEND-MANDATE-SPEC.md` | 378 |
 | AP2 authority binding | `packages/guardrail-ap2/src/index.js` (delta) | 25 |
+| Signature scheme registry | `packages/chain-adapters/src/signature-schemes.js` | 118 |
+| Intent verifier interface + ECDSA reference | `contracts/solidity/src/IIntentVerifier.sol` + `EcdsaIntentVerifier.sol` | 77 |
 
-Approx. 1,200 lines including the spec.
+Approx. 1,300 lines including the spec and the new verifier interface (measured 2026-12-22).
 
 **This lot changes a premise of Lot A.** Lot A was reviewed under the assumption
 that the contract never moved funds. It now does. Threat areas that did not
@@ -59,7 +65,8 @@ exist before: reentrancy through a hostile token, non-standard ERC-20 return
 shapes, partial-execution ordering, and cross-language JSON canonicalization in
 the verifier.
 
-Detailed question list: `PHASE2B-AUDIT-ADDENDUM.md` §3 (domains G–I).
+Detailed question lists: `PHASE2B-AUDIT-ADDENDUM.md` §3 (domains G–I) and
+`PHASE2C-AUDIT-ADDENDUM.md` §2, §4 (domains J–K).
 
 ---
 
@@ -97,18 +104,37 @@ Detailed question list: `PHASE2B-AUDIT-ADDENDUM.md` §3 (domains G–I).
 - `docs/SPEND-MANDATE-SPEC.md` — normative byte-level format, including test
   vectors reproduced by `npm test --workspace packages/guardrail-mandate`.
 - Deployment evidence on Base Sepolia: contract, 7 scenarios, 5 rejections with
-  on-chain `status = 0` receipts.
+  on-chain `status = 0` receipts; plus two live x402 settlement receipts
+  (`0x91c4f21749ca6ecf24463a0313917f76f40cdb87416ab047470d439b5920be92`,
+  `0x6885e9e6cd573fcf2c47710ea3af216eef0fbdc61d1f6dfed1ae3ca6822acc4d`).
 - CI: Node 18/20/22 + Foundry, on every push.
+- Audit baseline commit (`AUDIT_BASELINE_SHA`) is fixed in this SOW at M0
+  freeze; candidate is the merge commit of the Phase 2 hardening PR (#11).
 
 ## 5. Work we have already done (to keep the quote honest)
 
-- 49 Foundry tests, including fuzz coverage of the settlement amount path
-  (exact transfer inside the ceiling, zero movement above it).
-- 697 npm tests across 9 packages; the mandate verifier has 28, including
-  high-`s`, duplicate-key and checksum-casing rejections.
+- 94 Foundry tests (including `IntentVerifier.t.sol`, `Settlement.t.sol`,
+  `V2Expectations.t.sol`, `V21Expectations.t.sol`, and `AuditAnchor.t.sol`),
+  with fuzz coverage of the settlement amount path (exact transfer inside the
+  ceiling, zero movement above it).
+- 769 npm tests across 11 packages (measured 2026-12-22; aggregate run
+  765 pass + 4 `mcp-server` smoke tests hitting the local dev-chain spawn
+  timeout under sandbox load; re-run of those 4 with
+  `SMOKE_CHAIN_TIMEOUT_MS=600000`: 4/4 pass); the mandate verifier has 28,
+  including high-`s`, duplicate-key and checksum-casing rejections.
 - Two real defects found and fixed during self-review, both documented in the
   pull request: a self-contradictory test vector in the spec, and a missing
   authority binding in the AP2 evidence layer.
+- Phase 2 pre-audit hardening (Critical/High): session v2 canonical signing and
+  `authorizeSessionAccess`, signer worker env whitelist + legacy `sign()`
+  disabled by default, custody `jti`/revocation, `OpKeyVersionRegistry` v2
+  rotation, monotonic clock, and v2 chain derivation — see
+  `PHASE2C-AUDIT-ADDENDUM.md` §3 for the item-by-item list and test mapping.
+- GAP-001 production secret hardening: `CHAIN_PROFILE=production` requires a
+  KMS-backed secret resolver (`NEXUS_SECRET_BACKEND=kms` with Vault KV v2);
+  plaintext env operation keys fail closed with
+  `PRODUCTION_SECRET_BACKEND_REQUIRED` / `PRODUCTION_PLAINTEXT_KEY_REJECTED`.
+  `local` and `testnet` profiles keep env-based key injection.
 
 We are not asking the auditor to confirm that the tests pass. We are asking what
 the tests do not cover.

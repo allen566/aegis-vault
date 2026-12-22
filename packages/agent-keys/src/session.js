@@ -68,9 +68,41 @@
 import { signSync, verify } from './pqc.js';
 
 // --- Constants ---------------------------------------------------------------
-const SESSION_KEY_VERSION = 1;
+// v2: canonical JSON (sorted keys) signature preimage.
+// v1: legacy JSON.stringify insertion-order preimage — still verifiable, never issued.
+const SESSION_KEY_VERSION = 2;
+const LEGACY_SESSION_KEY_VERSION = 1;
 const MIN_TTL_MS = 60 * 1000;          // 1 minute
 const MAX_TTL_MS = 365 * 24 * 60 * 60 * 1000; // 365 days
+
+/**
+ * Deterministic JSON serialization with recursively sorted object keys.
+ * PHASE2 audit fix: v2 session signatures must not depend on JS object key
+ * insertion order.
+ */
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const keys = Object.keys(value)
+    .filter((key) => value[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+}
+
+/** Reconstruct the signed scope fields in one fixed order for both versions. */
+function sessionScopePayload(session) {
+  return {
+    version: session.version,
+    agentId: session.agentId,
+    issuedAt: session.issuedAt,
+    expiresAt: session.expiresAt,
+    allowedContracts: session.allowedContracts,
+    allowedMethods: session.allowedMethods,
+    allowedChains: session.allowedChains,
+    maxPerTx: session.maxPerTx,
+    maxDaily: session.maxDaily
+  };
+}
 
 // --- Session Key Creation ----------------------------------------------------
 
@@ -141,8 +173,8 @@ export function createSessionKey(issuerKey, {
     maxDaily: maxDaily || '0'
   };
 
-  // -- Sign the scope ------------------------------------------------------
-  const payload = JSON.stringify(scope);
+  // -- Sign the scope (v2 canonical JSON) ----------------------------------
+  const payload = canonicalJson(scope);
   const signature = signSync(payload, issuerKeyBuf);
 
   return {
@@ -265,9 +297,9 @@ export function narrowSession(parentSession, narrower, issuerKey) {
  *
  * @param {object} session - The session key token (from createSessionKey)
  * @param {object} context
- * @param {string} [context.contract] - Target contract address to check
- * @param {string} [context.method] - Method to check
- * @param {string} [context.chain] - Chain to check
+ * @param {string} [context.contract] - Target contract; required when session.allowedContracts is non-empty
+ * @param {string} [context.method] - Method; required when session.allowedMethods is non-empty
+ * @param {string} [context.chain] - Chain; required when session.allowedChains is non-empty
  * @param {string} [context.amount] - Transaction amount (string, for BigInt)
  * @param {string} [context.spentToday] - Amount already spent today (string)
  * @returns {{ allowed: boolean, reason?: string }}
@@ -278,38 +310,53 @@ export function checkSessionAccess(session, context = {}) {
     return { allowed: false, reason: 'Not a session key' };
   }
 
-  // -- Expiry check ---------------------------------------------------------
-  if (session.expiresAt && Date.now() > session.expiresAt) {
+  // -- Expiry check (fail-closed: a missing/invalid expiry is not perpetual) --
+  if (typeof session.expiresAt !== 'number' || !Number.isFinite(session.expiresAt)) {
+    return { allowed: false, reason: 'Session key has no valid expiry' };
+  }
+  if (Date.now() > session.expiresAt) {
     return { allowed: false, reason: 'Session key expired' };
   }
 
-  // -- Contract whitelist ---------------------------------------------------
-  if (context.contract && session.allowedContracts && session.allowedContracts.length > 0) {
-    const match = session.allowedContracts.some(
-      c => c.toLowerCase() === context.contract.toLowerCase()
-    );
-    if (!match) {
-      return { allowed: false, reason: `Contract ${context.contract} not in session key whitelist` };
-    }
+  // -- Agent binding (checked whenever the caller supplies context.agentId) --
+  if (
+    context.agentId !== undefined &&
+    context.agentId !== null &&
+    context.agentId !== '' &&
+    session.agentId !== context.agentId
+  ) {
+    return { allowed: false, reason: `Agent ID ${context.agentId} does not match session agentId` };
   }
 
-  // -- Method whitelist -----------------------------------------------------
-  if (context.method && session.allowedMethods && session.allowedMethods.length > 0) {
-    const match = session.allowedMethods.some(
-      m => m.toLowerCase() === context.method.toLowerCase()
-    );
-    if (!match) {
-      return { allowed: false, reason: `Method ${context.method} not in session key whitelist` };
+  // -- Whitelists (fail-closed) ---------------------------------------------
+  // PHASE2 audit fix: previously a missing/empty context field silently skipped
+  // a non-empty whitelist dimension (e.g. omitting `contract` bypassed
+  // allowedContracts). Each configured whitelist now requires the matching
+  // context field; missing context or malformed whitelist is denied.
+  const whitelistChecks = [
+    ['allowedContracts', 'contract', 'Contract'],
+    ['allowedMethods', 'method', 'Method'],
+    ['allowedChains', 'chain', 'Chain'],
+  ];
+  for (const [sessionKey, contextKey, label] of whitelistChecks) {
+    const whitelist = session[sessionKey];
+    if (whitelist === undefined || whitelist === null) continue;
+    if (!Array.isArray(whitelist)) {
+      return { allowed: false, reason: `Malformed session whitelist ${sessionKey}` };
     }
-  }
-
-  // -- Chain whitelist ------------------------------------------------------
-  if (context.chain && session.allowedChains && session.allowedChains.length > 0) {
-    const match = session.allowedChains.some(
-      c => c.toLowerCase() === context.chain.toLowerCase()
+    if (whitelist.length === 0) continue;
+    const value = context[contextKey];
+    if (typeof value !== 'string' || value.trim() === '') {
+      return {
+        allowed: false,
+        reason: `${label} is required by session key whitelist (fail-closed)`
+      };
+    }
+    const match = whitelist.some(
+      allowed => String(allowed).toLowerCase() === value.toLowerCase()
     );
     if (!match) {
-      return { allowed: false, reason: `Chain ${context.chain} not in session key whitelist` };
+      return { allowed: false, reason: `${label} ${value} not in session key whitelist` };
     }
   }
 
@@ -360,6 +407,46 @@ export function checkSessionAccess(session, context = {}) {
   return { allowed: true };
 }
 
+// --- Combined fail-closed authorization helper ------------------------------
+
+/**
+ * Authorize session access with signature verification, expiry, agent binding
+ * and scope/limit checks in one fail-closed call.
+ *
+ * PHASE2 audit fix: `checkSessionAccess` alone does not verify the session
+ * signature (documented primitive). Callers that chain the primitives manually
+ * can forget verification and accept a forged session object. New call sites
+ * should prefer this helper.
+ *
+ * @param {object} session - session key token (v1 or v2)
+ * @param {object} context - must include `agentId`; optional whitelist/amount fields
+ * @param {{ issuerPublicKey: Buffer }} options - issuer Dilithium2 public key (required)
+ * @returns {Promise<{ allowed: boolean, reason?: string }>}
+ */
+export async function authorizeSessionAccess(session, context = {}, options = {}) {
+  const issuerPublicKey = options?.issuerPublicKey;
+  if (!issuerPublicKey) {
+    return { allowed: false, reason: 'issuerPublicKey is required to authorize session access (fail-closed)' };
+  }
+  if (!session || session.type !== 'session_key') {
+    return { allowed: false, reason: 'Not a session key' };
+  }
+  if (typeof session.expiresAt !== 'number' || !Number.isFinite(session.expiresAt)) {
+    return { allowed: false, reason: 'Session key has no valid expiry' };
+  }
+  if (typeof context.agentId !== 'string' || context.agentId.trim() === '') {
+    return { allowed: false, reason: 'agentId is required to authorize session access (fail-closed)' };
+  }
+  if (session.agentId !== context.agentId) {
+    return { allowed: false, reason: `Agent ID ${context.agentId} does not match session agentId` };
+  }
+  const signatureValid = await verifySessionSignature(session, issuerPublicKey);
+  if (!signatureValid) {
+    return { allowed: false, reason: 'Invalid session signature' };
+  }
+  return checkSessionAccess(session, context);
+}
+
 // --- Signature Verification --------------------------------------------------
 
 /**
@@ -376,21 +463,22 @@ export async function verifySessionSignature(session, issuerPublicKey) {
     return false;
   }
 
-  // Reconstruct the signed payload (same fields as createSessionKey).
-  const payload = JSON.stringify({
-    version: session.version,
-    agentId: session.agentId,
-    issuedAt: session.issuedAt,
-    expiresAt: session.expiresAt,
-    allowedContracts: session.allowedContracts,
-    allowedMethods: session.allowedMethods,
-    allowedChains: session.allowedChains,
-    maxPerTx: session.maxPerTx,
-    maxDaily: session.maxDaily
-  });
-
+  const scope = sessionScopePayload(session);
   const signature = Buffer.from(session.signature, 'hex');
-  return verify(payload, signature, issuerPublicKey);
+  if (signature.length === 0) return false;
+
+  // Versioned preimage: each token version has exactly ONE accepted signing
+  // input, preventing cross-version / dual-preimage ambiguity.
+  //   v2 → canonical JSON (sorted keys)
+  //   v1 → legacy JSON.stringify insertion order (migration only)
+  // Any unknown version fails closed.
+  if (session.version === SESSION_KEY_VERSION) {
+    return verify(canonicalJson(scope), signature, issuerPublicKey);
+  }
+  if (session.version === LEGACY_SESSION_KEY_VERSION) {
+    return verify(JSON.stringify(scope), signature, issuerPublicKey);
+  }
+  return false;
 }
 
 // --- Utility -----------------------------------------------------------------

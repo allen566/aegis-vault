@@ -17,6 +17,7 @@
 import crypto from 'node:crypto';
 
 const DEFAULT_TOKEN_TTL_SECONDS = 24 * 60 * 60; // 24h
+const MIN_SIGNING_SECRET_BYTES = 32;
 
 function base64url(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(typeof input === 'string' ? input : JSON.stringify(input));
@@ -33,12 +34,37 @@ export function publicKeyFingerprint(publicKeyHex) {
   return crypto.createHash('sha256').update(Buffer.from(publicKeyHex, 'hex')).digest('hex').slice(0, 32);
 }
 
-/** Resolve the signing secret (env in app context; here caller supplies). */
+/**
+ * Resolve the signing secret (env in app context; here caller supplies).
+ * PHASE2 audit fix: enforce the documented >= 32-byte minimum instead of only
+ * checking truthiness.
+ */
 function getSigningSecret(secret) {
   if (!secret) {
-    throw new Error('[CustodyToken] signing secret is required (>= 32 chars)');
+    throw new Error(`[CustodyToken] signing secret is required (>= ${MIN_SIGNING_SECRET_BYTES} bytes)`);
+  }
+  const isBuffer = Buffer.isBuffer(secret);
+  if (typeof secret !== 'string' && !isBuffer) {
+    throw new Error('[CustodyToken] signing secret must be a string or Buffer');
+  }
+  const byteLength = isBuffer ? secret.length : Buffer.byteLength(secret, 'utf8');
+  if (byteLength < MIN_SIGNING_SECRET_BYTES) {
+    throw new Error(
+      `[CustodyToken] signing secret must be at least ${MIN_SIGNING_SECRET_BYTES} bytes (got ${byteLength})`
+    );
   }
   return secret;
+}
+
+function decodeCustodyPayload(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    return JSON.parse(base64urlDecode(parts[1]).toString('utf8'));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -55,7 +81,10 @@ export function issueCustodyToken({ agentId, address, publicKeyHex, secret, ttlS
   const exp = now + ttl;
 
   const header = { alg: 'HS256', typ: 'CUSTODY' };
-  const payload = { sub: agentId, addr: address, fp: publicKeyFingerprint(publicKeyHex), iat: now, exp };
+  // PHASE2 audit fix: every token carries a random jti so it can be revoked
+  // before its TTL expires.
+  const jti = crypto.randomUUID();
+  const payload = { sub: agentId, addr: address, fp: publicKeyFingerprint(publicKeyHex), jti, iat: now, exp };
 
   const headerB64 = base64url(header);
   const payloadB64 = base64url(payload);
@@ -63,7 +92,7 @@ export function issueCustodyToken({ agentId, address, publicKeyHex, secret, ttlS
   const signature = crypto.createHmac('sha256', getSigningSecret(secret)).update(signingInput).digest();
   const sigB64 = base64url(signature);
 
-  return { token: `${signingInput}.${sigB64}`, expiresAt: exp, issuedAt: now };
+  return { token: `${signingInput}.${sigB64}`, expiresAt: exp, issuedAt: now, jti };
 }
 
 /**
@@ -97,6 +126,24 @@ export function verifyCustodyToken(token, secret, context = {}) {
     return { valid: false, reason: 'token expired' };
   }
 
+  // PHASE2 audit fix: validate jti and honor revocation checks. Legacy tokens
+  // without jti remain acceptable only when requireJti is not set.
+  if (payload.jti !== undefined) {
+    if (typeof payload.jti !== 'string' || payload.jti.length === 0 || payload.jti.length > 128) {
+      return { valid: false, reason: 'malformed jti' };
+    }
+  } else if (context.requireJti) {
+    return { valid: false, reason: 'token missing jti' };
+  }
+  if (payload.jti) {
+    if (typeof context.isRevoked === 'function' && context.isRevoked(payload.jti)) {
+      return { valid: false, reason: 'token revoked' };
+    }
+    if (context.revokedJtis && typeof context.revokedJtis.has === 'function' && context.revokedJtis.has(payload.jti)) {
+      return { valid: false, reason: 'token revoked' };
+    }
+  }
+
   if (context.agentId && payload.sub !== context.agentId) return { valid: false, reason: 'agentId mismatch' };
   if (context.address && payload.addr !== context.address) return { valid: false, reason: 'address mismatch' };
   if (context.publicKeyHex && payload.fp !== publicKeyFingerprint(context.publicKeyHex)) {
@@ -106,8 +153,79 @@ export function verifyCustodyToken(token, secret, context = {}) {
   return { valid: true, payload };
 }
 
+/**
+ * Create an in-memory custody-token revocation list.
+ *
+ * Usage:
+ *   const list = createCustodyTokenRevocationList();
+ *   const { token } = issueCustodyToken({ ... });
+ *   list.verify(token, secret, { agentId }); // normal verification
+ *   list.revoke(token, secret);              // immediately revoke before exp
+ *   list.verify(token, secret, { agentId }); // { valid: false, reason: 'token revoked' }
+ *
+ * Entries expire together with the token's own `exp`, so the list does not
+ * grow without bound. For multi-instance deployments, back it with shared
+ * storage or call `list.prune()` periodically.
+ */
+export function createCustodyTokenRevocationList({ maxEntries = 100_000 } = {}) {
+  if (!Number.isInteger(maxEntries) || maxEntries <= 0) {
+    throw new Error('[CustodyToken] maxEntries must be a positive integer');
+  }
+  const revoked = new Map(); // jti -> exp (unix seconds)
+
+  const prune = (now = Math.floor(Date.now() / 1000)) => {
+    for (const [jti, exp] of revoked) {
+      if (typeof exp === 'number' && exp <= now) revoked.delete(jti);
+    }
+  };
+
+  const isRevoked = (jti, now = Math.floor(Date.now() / 1000)) => {
+    prune(now);
+    return typeof jti === 'string' && revoked.has(jti);
+  };
+
+  return {
+    /**
+     * Revoke a signed token. The token's HMAC and expiry are verified first so
+     * an unauthenticated caller cannot pollute the list with arbitrary jtis.
+     */
+    revoke(token, secret) {
+      const verdict = verifyCustodyToken(token, secret, {});
+      if (!verdict.valid) {
+        throw new Error(`[CustodyToken] cannot revoke invalid token: ${verdict.reason}`);
+      }
+      const { jti, exp } = verdict.payload;
+      if (!jti) throw new Error('[CustodyToken] token has no jti');
+      if (revoked.size >= maxEntries) {
+        prune();
+        if (revoked.size >= maxEntries) {
+          throw new Error('[CustodyToken] revocation list capacity exceeded');
+        }
+      }
+      revoked.set(jti, exp);
+      return jti;
+    },
+    isRevoked,
+    prune,
+    verify(token, secret, context = {}) {
+      const callerIsRevoked = context.isRevoked;
+      return verifyCustodyToken(token, secret, {
+        ...context,
+        requireJti: context.requireJti ?? true,
+        isRevoked: jti =>
+          isRevoked(jti) || (typeof callerIsRevoked === 'function' && Boolean(callerIsRevoked(jti)))
+      });
+    },
+    get size() {
+      prune();
+      return revoked.size;
+    }
+  };
+}
+
 export default {
   issueCustodyToken,
   verifyCustodyToken,
+  createCustodyTokenRevocationList,
   publicKeyFingerprint
 };

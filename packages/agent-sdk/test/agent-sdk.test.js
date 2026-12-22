@@ -27,7 +27,6 @@ import {
 import {
   createSessionKey,
   verifySessionSignature,
-  signSync,
   PQCWallet
 } from 'aegis-vault';
 
@@ -235,22 +234,18 @@ test('signAgentAsset requires a session key and denies out-of-scope intents (INV
   );
 
   // validly signed but EXPIRED session → denied by expiry (INV-003)
-  const expiredScope = {
-    version: session.version,
+  const now = Date.now();
+  const expiredSession = createSessionKey(issuer.privateKey, {
     agentId: 'agent-1',
-    issuedAt: Date.now() - 7200_000,
-    expiresAt: Date.now() - 3600_000,
     allowedContracts: ['0x00000000000000000000000000000000000000c0'],
     allowedMethods: ['transfer'],
     allowedChains: ['ethereum'],
     maxPerTx: '100',
     maxDaily: '500',
-  };
-  const expiredSession = {
-    type: 'session_key',
-    ...expiredScope,
-    signature: signSync(JSON.stringify(expiredScope), issuer.privateKey).toString('hex'),
-  };
+    ttl: 3600_000,
+    issuedAt: now - 7200_000,
+    expiresAt: now - 3600_000,
+  });
   assert.equal(await verifySessionSignature(expiredSession, issuer.publicKey), true, 'fixture must be validly signed');
   await assert.rejects(
     signAgentAsset({ wallet,
