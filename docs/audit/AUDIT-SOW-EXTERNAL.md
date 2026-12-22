@@ -117,11 +117,11 @@ Detailed question lists: `PHASE2B-AUDIT-ADDENDUM.md` §3 (domains G–I) and
   `V2Expectations.t.sol`, `V21Expectations.t.sol`, and `AuditAnchor.t.sol`),
   with fuzz coverage of the settlement amount path (exact transfer inside the
   ceiling, zero movement above it).
-- 769 npm tests across 11 packages (measured 2026-12-22; 765 pass in the
-  sandboxed aggregate run; the 4 remaining `mcp-server` smoke tests fail only
-  on the local dev-chain spawn timeout and pass with `SMOKE_CHAIN_TIMEOUT_MS`
-  raised); the mandate verifier has 28, including high-`s`, duplicate-key and
-  checksum-casing rejections.
+- 769 npm tests across 11 packages (measured 2026-12-22; aggregate run
+  765 pass + 4 `mcp-server` smoke tests hitting the local dev-chain spawn
+  timeout under sandbox load; re-run of those 4 with
+  `SMOKE_CHAIN_TIMEOUT_MS=600000`: 4/4 pass); the mandate verifier has 28,
+  including high-`s`, duplicate-key and checksum-casing rejections.
 - Two real defects found and fixed during self-review, both documented in the
   pull request: a self-contradictory test vector in the spec, and a missing
   authority binding in the AP2 evidence layer.
