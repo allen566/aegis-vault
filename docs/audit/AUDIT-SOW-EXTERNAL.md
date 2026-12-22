@@ -130,6 +130,11 @@ Detailed question lists: `PHASE2B-AUDIT-ADDENDUM.md` §3 (domains G–I) and
   disabled by default, custody `jti`/revocation, `OpKeyVersionRegistry` v2
   rotation, monotonic clock, and v2 chain derivation — see
   `PHASE2C-AUDIT-ADDENDUM.md` §3 for the item-by-item list and test mapping.
+- GAP-001 production secret hardening: `CHAIN_PROFILE=production` requires a
+  KMS-backed secret resolver (`NEXUS_SECRET_BACKEND=kms` with Vault KV v2);
+  plaintext env operation keys fail closed with
+  `PRODUCTION_SECRET_BACKEND_REQUIRED` / `PRODUCTION_PLAINTEXT_KEY_REJECTED`.
+  `local` and `testnet` profiles keep env-based key injection.
 
 We are not asking the auditor to confirm that the tests pass. We are asking what
 the tests do not cover.

@@ -8,7 +8,7 @@
 
 ## 打开差距（Open / Partially closed）
 
-### GAP-001 — 密钥仍以 env 明文为主注入渠道（Partially closed，Sprint 7）
+### GAP-001 — 密钥仍以 env 明文为主注入渠道（Closed in Sprint 8）
 
 - 声明：`CHAIN_OWNER_PK / CHAIN_EMERGENCY_PK / CHAIN_RELAYER_PK` 等操作密钥默认仍走 **env 明文**注入
   （进程运行时可经 `/proc`/env 读取），未强制落在 HSM/集中式 KMS。
@@ -20,10 +20,23 @@
   - 生产 mTLS（`gen-mtls-certs.mjs --mode production`）由受控 CA 签发，CA 私钥不出 secret store、
     绝不落盘。
   - 门禁保持不变：操作密钥绝不进 MCP 工具参数 / 日志 / profile 文件明文（INV-001 / T3.3 key isolation）。
-- 边界（未闭环部分）：默认路径仍可接受 env 明文；KMS 具体实现（云 KMS/HashiCorp Vault 等）未随包发货——
-  仅提供接口 + 示例占位 provider，不引入具体依赖。
-- 承接（Sprint 8+）：把 `createSecretResolver` 接入具体 KMS/secret manager，并把 `production` profile
-  缺省切换为"非 env-明文解析失败"的严格模式（fail-closed）。
+- 关闭（Sprint 8，承接落点）：
+  - **具体 KMS provider**（`mcp-server/src/kms-provider.js`）：内置 HashiCorp Vault KV v2 客户端
+    （`vault:<path>#<FIELD>` 引用，仅用 Node 内置 http/https，零第三方依赖）；启动即 warm 三枚操作密钥，
+    任一拉取失败即抛 `VAULT_*` / `SECRET_KMS_NOT_CONFIGURED` 拒绝启动；`createSecretResolverFromEnv()`
+    由 `NEXUS_SECRET_BACKEND=kms` 驱动接线。
+  - **production 严格默认**（`mcp-server/src/chain-config.js`）：`CHAIN_PROFILE=production` 必须使用
+    KMS 后端 resolver（`NEXUS_SECRET_BACKEND=kms`）；未接 KMS、或 resolver 为 env/file 后端时，启动即
+    `PRODUCTION_SECRET_BACKEND_REQUIRED` fail-closed。KMS 模式下 env 明文操作密钥 →
+    `PRODUCTION_PLAINTEXT_KEY_REJECTED`；ref 形态合法但解析不出 → `PRODUCTION_SECRET_UNRESOLVED`。
+    `local` / `testnet` 行为不变（仍可使用 env 明文；smoke/testnet 用例不受影响）。
+  - 生产配置模板（`mcp-server/examples/profile.production.env`）已注明 KMS 必填与 `vault:` 引用格式。
+  - 测试证据：`mcp-server/test/kms-provider.test.js`（含 production 无 KMS / 非 KMS resolver 拒绝、
+    明文拒绝、不可解析 ref 拒绝、vault ref 正常解析）、`secret-store.test.js`、`release-preflight.test.js`。
+- 残留边界（如实记录）：
+  - `NEXUS_VAULT_TOKEN` 仍来自进程环境（更高信任渠道注入），其泄露面属于运维/KMS 侧；`local`/`testnet`
+    仍接受 env 明文操作密钥（非生产 profile）。
+  - 无具体云 KMS（AWS/GCP KMS）实现随包发货——Vault KV v2 为参考实现，其它 KMS 经 `provider(ref)` 注入。
 
 ### GAP-002 — 审计缺防篡改固化（hash-chain）（Closed in Sprint 8）
 

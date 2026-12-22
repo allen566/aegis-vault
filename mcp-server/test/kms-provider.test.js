@@ -17,6 +17,7 @@ import {
   createSecretResolverFromEnv,
 } from '../src/kms-provider.js';
 import { buildChainEnvConfig } from '../src/chain-config.js';
+import { createSecretResolver } from '../src/secret-store.js';
 
 /** 注入式 transport：按记录（path → 字段表）回 KV v2 响应；未命中 → 404。 */
 function stubTransport(records, note) {
@@ -149,11 +150,18 @@ test('production + KMS：三枚密钥均为 vault ref → 解析为真实密钥�
   assert.equal(cfg.relayerPk, KEY.relayer);
 });
 
-test('production 无 KMS resolver（env 明文）→ 行为不变，不触发明文门禁', () => {
+test('production 无 KMS resolver（env 明文）→ PRODUCTION_SECRET_BACKEND_REQUIRED（GAP-001 严格默认）', () => {
   setEnv({ CHAIN_OWNER_PK: KEY.owner, CHAIN_EMERGENCY_PK: KEY.emergency, CHAIN_RELAYER_PK: KEY.relayer });
-  // 不传 secretResolver：与 Sprint 5/6 env 直读一致，直接返回明文（宽容路径保留）。
-  const cfg = buildChainEnvConfig({ profile: 'production' });
-  assert.equal(cfg.ownerPk, KEY.owner);
+  // 不传 secretResolver：production 必须接 KMS，env 明文不再被接受。
+  assert.throws(
+    () => buildChainEnvConfig({ profile: 'production' }),
+    (e) => e.code === 'PRODUCTION_SECRET_BACKEND_REQUIRED',
+  );
+  // 非 KMS resolver（如 env 后端）同样不能用于 production。
+  assert.throws(
+    () => buildChainEnvConfig({ profile: 'production', secretResolver: createSecretResolver() }),
+    (e) => e.code === 'PRODUCTION_SECRET_BACKEND_REQUIRED',
+  );
 });
 
 // ── 复核修复：不可解析 ref 精确拒绝（PRODUCTION_SECRET_UNRESOLVED） ─────────
